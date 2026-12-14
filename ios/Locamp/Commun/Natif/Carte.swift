@@ -175,18 +175,66 @@ private struct PlanZoomable: View {
     @GestureState private var pince: CGFloat = 1
     @GestureState private var glisse: CGSize = .zero
 
+    static let pad: CGFloat = 20
+    static let pleine = CGSize(width: 42, height: 30)
+    static let jeu: CGFloat = 2
+
+    /// Une parcelle placee, a la position bornee au plan comme sur le site.
+    struct Place: Identifiable { let emp: DonneesCarte.Empl; let x: CGFloat; let y: CGFloat; var id: String { emp.id } }
+
+    private var places: [Place] {
+        emplacements.compactMap { e in
+            guard let x = e.coord_x?.valeur, let y = e.coord_y?.valeur else { return nil }
+            return Place(emp: e, x: min(max(x, Self.pad), Self.W - Self.pad), y: min(max(y, Self.pad), Self.H - Self.pad))
+        }
+    }
+
+    /// Taille de chaque parcelle (taillesPastilles, app.js). Une rangee posee
+    /// plus serree que la taille d'une parcelle les faisait se chevaucher :
+    /// on garde la position et on retrecit les parcelles qui se touchent,
+    /// en hauteur pour une colonne, en largeur pour une ligne.
+    private var tailles: [String: CGSize] {
+        let ps = places
+        var t = Dictionary(uniqueKeysWithValues: ps.map { ($0.id, Self.pleine) })
+        let W = Self.pleine.width, H = Self.pleine.height
+        for i in ps.indices {
+            for j in ps.indices where j > i {
+                let a = ps[i], b = ps[j]
+                let dx = abs(a.x - b.x), dy = abs(a.y - b.y)
+                if dx >= W || dy >= H { continue }
+                if dy / H >= dx / W {
+                    let h = max(12, dy - Self.jeu)
+                    for id in [a.id, b.id] { t[id]!.height = min(t[id]!.height, h) }
+                } else {
+                    let w = max(18, dx - Self.jeu)
+                    for id in [a.id, b.id] { t[id]!.width = min(t[id]!.width, w) }
+                }
+            }
+        }
+        return t
+    }
+
     /// Le cadre reellement occupe : on ignore le vide autour du plan.
     private var cadre: CGRect {
         var r = CGRect.null
-        for e in emplacements {
-            guard let x = e.coord_x?.valeur, let y = e.coord_y?.valeur else { continue }
-            r = r.union(CGRect(x: x - 24, y: y - 18, width: 48, height: 36))
+        for p in places {
+            r = r.union(CGRect(x: p.x - 34, y: p.y - 46, width: 68, height: 76))
         }
         for el in elements {
             let x = el.x.valeur, y = el.y.valeur
-            let w = el.largeur?.valeur ?? 40, h = el.hauteur?.valeur ?? 40
-            r = r.union(CGRect(x: x, y: y, width: w, height: h))
-            if let x2 = el.x2?.valeur, let y2 = el.y2?.valeur { r = r.union(CGRect(x: x2, y: y2, width: 1, height: 1)) }
+            switch el.type {
+            case "allee", "barriere":
+                let x2 = el.x2?.valeur ?? x + (el.type == "allee" ? 260 : 180), y2 = el.y2?.valeur ?? y
+                r = r.union(CGRect(x: min(x, x2) - 10, y: min(y, y2) - 10, width: abs(x2 - x) + 20, height: abs(y2 - y) + 20))
+            case "arbre":
+                r = r.union(CGRect(x: x - 16, y: y - 17, width: 32, height: 32))
+            case "texte":
+                let l = CGFloat((el.libelle ?? "Texte").count) * 9 + 20
+                r = r.union(CGRect(x: x - l / 2, y: y - 13, width: l, height: 26))
+            default:
+                let d = Self.defs[el.type] ?? Self.defs["local"]!
+                r = r.union(CGRect(x: x, y: y, width: el.largeur?.valeur ?? d.w, height: el.hauteur?.valeur ?? d.h))
+            }
         }
         if r.isNull { return CGRect(x: 0, y: 0, width: Self.W, height: Self.H) }
         return r.insetBy(dx: -16, dy: -16)
@@ -205,14 +253,20 @@ private struct PlanZoomable: View {
             let oy = centre.y - (c.midY * s) + decalage.height + glisse.height
 
             ZStack(alignment: .topLeading) {
-                Canvas { ctx, _ in dessinerDecor(&ctx) }
+                // Memes couches que le site (renderCarte, app.js) : cadres des
+                // secteurs, decor, parcelles, puis noms des allees par-dessus.
+                Canvas { ctx, _ in dessinerSecteurs(&ctx); dessinerDecor(&ctx) }
                     .frame(width: Self.W, height: Self.H)
-                ForEach(emplacements.filter { $0.coord_x != nil && $0.coord_y != nil }) { emp in
-                    Button { choisir(emp) } label: { Pastille_(emp: emp, etat: etat(emp)) }
+                    .allowsHitTesting(false)
+                ForEach(places) { p in
+                    Button { choisir(p.emp) } label: { Pastille_(emp: p.emp, etat: etat(p.emp), taille: tailles[p.id] ?? Self.pleine) }
                         .buttonStyle(.plain)
-                        .opacity(visible(emp) ? 1 : 0.18)
-                        .position(x: emp.coord_x!.valeur, y: emp.coord_y!.valeur)
+                        .opacity(visible(p.emp) ? 1 : 0.18)
+                        .position(x: p.x, y: p.y)
                 }
+                Canvas { ctx, _ in dessinerLibellesAllees(&ctx) }
+                    .frame(width: Self.W, height: Self.H)
+                    .allowsHitTesting(false)
             }
             .frame(width: Self.W, height: Self.H, alignment: .topLeading)
             .scaleEffect(s, anchor: .topLeading)
@@ -257,62 +311,171 @@ private struct PlanZoomable: View {
         .background(Color(red: 0.937, green: 0.953, blue: 0.937))
     }
 
+    /// Cadres des secteurs (zonesSecteurs, app.js) : un cadre autour des
+    /// parcelles d'un meme secteur, nomme et compte (occupees / total).
+    private func dessinerSecteurs(_ ctx: inout GraphicsContext) {
+        var zones: [String: (x1: CGFloat, y1: CGFloat, x2: CGFloat, y2: CGFloat, n: Int, occ: Int)] = [:]
+        var ordre: [String] = []
+        for e in emplacements {
+            guard let s = e.secteur, !s.isEmpty, let x = e.coord_x?.valeur, let y = e.coord_y?.valeur else { continue }
+            if zones[s] == nil { zones[s] = (x, y, x, y, 0, 0); ordre.append(s) }
+            var z = zones[s]!
+            z.x1 = min(z.x1, x); z.y1 = min(z.y1, y); z.x2 = max(z.x2, x); z.y2 = max(z.y2, y)
+            z.n += 1; if e.resident != nil { z.occ += 1 }
+            zones[s] = z
+        }
+        for nom in ordre {
+            guard let z = zones[nom], z.n > 1 else { continue }
+            let x = max(4, z.x1 - 34), y = max(4, z.y1 - 46)
+            let r = CGRect(x: x, y: y, width: min(Self.W - 4, z.x2 + 34) - x, height: min(Self.H - 4, z.y2 + 30) - y)
+            let forme = Path(roundedRect: r, cornerRadius: 14)
+            ctx.fill(forme, with: .color(.white.opacity(0.5)))
+            ctx.stroke(forme, with: .color(Self.hex(0xD3E0D6)), lineWidth: 1)
+            let nomT = Text(nom.uppercased()).font(.system(size: 11, weight: .semibold)).tracking(0.44).foregroundStyle(Self.hex(0x3A4640))
+            let compte = Text("\(z.occ) / \(z.n)").font(.system(size: 11)).foregroundStyle(Self.hex(0x5B665F))
+            let titre = Text("\(nomT)  \(compte)")
+            ctx.draw(titre, at: CGPoint(x: x + 14, y: y + 15), anchor: .leading)
+        }
+    }
+
+    /// Ordre de dessin du site : surfaces, traces, batiments, arbres, textes.
+    private static func couche(_ type: String) -> Int {
+        switch type {
+        case "zone", "eau": 0
+        case "allee", "barriere": 1
+        case "arbre": 3
+        case "texte": 4
+        default: 2
+        }
+    }
+
     private func dessinerDecor(_ ctx: inout GraphicsContext) {
-        for el in elements {
+        let tries = elements.enumerated().sorted { (Self.couche($0.element.type), $0.offset) < (Self.couche($1.element.type), $1.offset) }
+        for el in tries.map(\.element) {
             let x = el.x.valeur, y = el.y.valeur
             switch el.type {
             case "allee", "barriere":
                 var p = Path()
                 p.move(to: CGPoint(x: x, y: y))
-                p.addLine(to: CGPoint(x: el.x2?.valeur ?? x + 260, y: el.y2?.valeur ?? y))
+                p.addLine(to: CGPoint(x: el.x2?.valeur ?? x + (el.type == "allee" ? 260 : 180), y: el.y2?.valeur ?? y))
                 if el.type == "allee" {
                     ctx.stroke(p, with: .color(.white), style: StrokeStyle(lineWidth: 20, lineCap: .round))
                 } else {
-                    ctx.stroke(p, with: .color(.gray), style: StrokeStyle(lineWidth: 3, lineCap: .round, dash: [8, 6]))
+                    ctx.stroke(p, with: .color(Self.hex(0x8A948E)), style: StrokeStyle(lineWidth: 3, lineCap: .round, dash: [8, 6]))
                 }
             case "arbre":
-                ctx.fill(Path(ellipseIn: CGRect(x: x - 13, y: y - 17, width: 26, height: 26)), with: .color(Color(red: 0.36, green: 0.55, blue: 0.39)))
+                // Trois feuillages et un tronc, comme sur le site.
+                for (cx, cy, r, c) in [(0.0, -4.0, 13.0, 0x5B8C63), (-7, 2, 9, 0x4E7C56), (7, 2, 9, 0x6B9E72)] as [(CGFloat, CGFloat, CGFloat, Int)] {
+                    ctx.fill(Path(ellipseIn: CGRect(x: x + cx - r, y: y + cy - r, width: 2 * r, height: 2 * r)), with: .color(Self.hex(c).opacity(0.92)))
+                }
+                ctx.fill(Path(roundedRect: CGRect(x: x - 2, y: y + 6, width: 4, height: 9), cornerRadius: 1.5), with: .color(Self.hex(0x7A5C3E)))
             case "texte":
-                ctx.draw(Text(el.libelle ?? "").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary), at: CGPoint(x: x, y: y), anchor: .leading)
+                // Centre sur son point, comme le site (text-anchor:middle).
+                ctx.draw(Text(el.libelle ?? "Texte").font(.system(size: 15, weight: .semibold)).foregroundStyle(Self.hex(0x3E5A4B)),
+                         at: CGPoint(x: x, y: y), anchor: .center)
             default:
-                let zone = el.type == "zone" || el.type == "eau"
-                let w = el.largeur?.valeur ?? (zone ? 200 : 100), h = el.hauteur?.valeur ?? (zone ? 140 : 70)
+                let d = Self.defs[el.type] ?? Self.defs["local"]!
+                let zone = d.zone
+                let w = el.largeur?.valeur ?? d.w, h = el.hauteur?.valeur ?? d.h
                 let r = CGRect(x: x, y: y, width: w, height: h)
                 let forme = Path(roundedRect: r, cornerRadius: zone ? 22 : 10)
-                let fond: Color = el.type == "eau" ? Color(red: 0.81, green: 0.90, blue: 0.94)
-                    : zone ? Color(red: 0.86, green: 0.91, blue: 0.87) : .white
+                let fond = el.couleur.flatMap(Self.hex) ?? Self.hex(d.fond)
                 ctx.fill(forme, with: .color(fond.opacity(zone ? 0.7 : 1)))
-                ctx.stroke(forme, with: .color(.black.opacity(0.12)), lineWidth: 1)
-                if let l = el.libelle ?? libelleDefaut(el.type) {
-                    ctx.draw(Text(l).font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.primary.opacity(0.75)),
-                             at: CGPoint(x: r.midX, y: r.midY))
+                if zone {
+                    ctx.stroke(forme, with: .color(Self.hex(0xB9CDBF)), style: StrokeStyle(lineWidth: 1, dash: [7, 6]))
+                } else {
+                    ctx.stroke(forme, with: .color(Self.hex(0x17201C).opacity(0.14)), lineWidth: 1)
                 }
+                let lib = el.libelle ?? d.lib
+                if !zone, let sym = d.symbole {
+                    var icone = ctx.resolve(Image(systemName: sym))
+                    icone.shading = .color(Self.hex(d.texte).opacity(0.9))
+                    ctx.draw(icone, in: CGRect(x: r.midX - 11, y: r.midY - 21, width: 22, height: 22))
+                }
+                ctx.draw(Text(lib).font(.system(size: 12, weight: .bold)).foregroundStyle(Self.hex(zone ? 0x3A4640 : d.texte)),
+                         at: CGPoint(x: r.midX, y: zone ? r.midY : r.midY + 20))
             }
         }
     }
 
-    private func libelleDefaut(_ t: String) -> String? {
-        ["accueil": "Accueil", "sanitaires": "Sanitaires", "piscine": "Piscine", "restaurant": "Restaurant",
-         "laverie": "Laverie", "aire_jeux": "Aire de jeux", "local": "Local", "parking": "Parking"][t]
+    /// Nom de chaque allee, dans une pastille posee au tiers du trace et
+    /// inclinee comme lui (dessinerLibelleAllee, app.js), au-dessus des parcelles.
+    private func dessinerLibellesAllees(_ ctx: inout GraphicsContext) {
+        for el in elements where el.type == "allee" {
+            let lib = (el.libelle?.isEmpty == false ? el.libelle! : "Allée").uppercased()
+            let x = el.x.valeur, y = el.y.valeur
+            let x2 = el.x2?.valeur ?? x + 260, y2 = el.y2?.valeur ?? y
+            let mx = x + (x2 - x) * 0.32, my = y + (y2 - y) * 0.32
+            let larg = CGFloat(lib.count) * 6.6 + 18
+            var c = ctx
+            c.translateBy(x: mx, y: my)
+            c.rotate(by: .radians(atan2(y2 - y, x2 - x)))
+            let fond = Path(roundedRect: CGRect(x: -larg / 2, y: -8, width: larg, height: 16), cornerRadius: 8)
+            c.fill(fond, with: .color(.white))
+            c.stroke(fond, with: .color(Self.hex(0xE3E7E2)), lineWidth: 1)
+            c.draw(Text(lib).font(.system(size: 10, weight: .semibold)).tracking(0.6).foregroundStyle(Self.hex(0x5B665F)), at: .zero)
+        }
+    }
+
+    /// Batiments et surfaces : taille par defaut, couleurs et libelle du
+    /// site (ELEM_DEFS, app.js) ; une icone systeme remplace son dessin.
+    struct Def { let lib: String; let w: CGFloat; let h: CGFloat; let fond: Int; let texte: Int; let symbole: String?; var zone = false }
+    static let defs: [String: Def] = [
+        "accueil": Def(lib: "Accueil", w: 120, h: 76, fond: 0xFFFFFF, texte: 0x17201C, symbole: "house"),
+        "sanitaires": Def(lib: "Sanitaires", w: 96, h: 64, fond: 0xE5ECFB, texte: 0x2347A3, symbole: "shower"),
+        "piscine": Def(lib: "Piscine", w: 140, h: 86, fond: 0xD6ECF3, texte: 0x1D5A70, symbole: "water.waves"),
+        "restaurant": Def(lib: "Restaurant", w: 106, h: 70, fond: 0xFBE7DC, texte: 0x8A3010, symbole: "fork.knife"),
+        "laverie": Def(lib: "Laverie", w: 90, h: 62, fond: 0xEFEAF8, texte: 0x5B3FA0, symbole: "washer"),
+        "aire_jeux": Def(lib: "Aire de jeux", w: 106, h: 70, fond: 0xFDF1D8, texte: 0x7A4E08, symbole: "figure.play"),
+        "local": Def(lib: "Local", w: 86, h: 60, fond: 0xEEF0ED, texte: 0x3A4640, symbole: "shippingbox"),
+        "parking": Def(lib: "Parking", w: 116, h: 76, fond: 0xEEF0ED, texte: 0x3A4640, symbole: "parkingsign"),
+        "zone": Def(lib: "Zone", w: 210, h: 150, fond: 0xDCE8DF, texte: 0x3A4640, symbole: nil, zone: true),
+        "eau": Def(lib: "Plan d’eau", w: 180, h: 120, fond: 0xCFE6EF, texte: 0x3A4640, symbole: nil, zone: true),
+    ]
+
+    static func hex(_ v: Int) -> Color {
+        Color(red: Double((v >> 16) & 0xFF) / 255, green: Double((v >> 8) & 0xFF) / 255, blue: Double(v & 0xFF) / 255)
+    }
+    /// Couleur choisie sur le site (« #RRGGBB »).
+    static func hex(_ s: String) -> Color? {
+        let t = s.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "#", with: "")
+        guard t.count == 6, let v = Int(t, radix: 16) else { return nil }
+        return hex(v)
     }
 }
 
+/// Une parcelle (pastille, app.js) : pleine taille, numero et initiales sur
+/// deux lignes ; retrecie, une seule ligne a la police ajustee.
 private struct Pastille_: View {
     let emp: DonneesCarte.Empl
     let etat: EtatEmpl
+    var taille = CGSize(width: 42, height: 30)
+
+    private var ini: String {
+        guard let r = emp.resident else { return "" }
+        let p = (r.prenom ?? "").trimmingCharacters(in: .whitespaces).prefix(1)
+        let n = (r.nom ?? "").trimmingCharacters(in: .whitespaces).prefix(1)
+        return (p + n).uppercased()
+    }
 
     var body: some View {
-        VStack(spacing: 0) {
-            Text(emp.num).font(.system(size: 11, weight: .bold))
-            if let r = emp.resident {
-                Text(initiales([r.prenom, r.nom].compactMap { $0 }.joined(separator: " ")))
-                    .font(.system(size: 8, weight: .semibold)).opacity(0.85)
+        let w = taille.width, h = taille.height
+        Group {
+            if h >= 26 && w >= 34 {
+                VStack(spacing: 0) {
+                    Text(emp.num).font(.system(size: 10.5, weight: .bold))
+                    if !ini.isEmpty { Text(ini).font(.system(size: 8.5, weight: .medium)).opacity(0.88) }
+                }
+            } else {
+                let ligne = !ini.isEmpty && w >= 34 ? "\(emp.num) \(ini)" : emp.num
+                let fs = max(6.5, min(10, h - 6, (w - 4) / (CGFloat(max(ligne.count, 1)) * 0.62)))
+                Text(ligne).font(.system(size: fs, weight: .bold)).lineLimit(1).fixedSize()
             }
         }
         .foregroundStyle(etat.texte)
-        .frame(width: 42, height: 30)
-        .background(etat.fond, in: .rect(cornerRadius: 7))
-        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(etat.trait, style: StrokeStyle(lineWidth: 1.2, dash: etat == .libre ? [4, 3] : [])))
+        .frame(width: w, height: h)
+        .background(etat.fond, in: .rect(cornerRadius: min(7, h / 3)))
+        .overlay(RoundedRectangle(cornerRadius: min(7, h / 3)).strokeBorder(etat.trait, style: StrokeStyle(lineWidth: etat == .libre ? 1.5 : 1, dash: etat == .libre ? [4, 3] : [])))
         .contentShape(.rect)
         .accessibilityLabel("Emplacement \(emp.num), \(etat.titre)")
     }
