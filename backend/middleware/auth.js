@@ -44,11 +44,24 @@ async function campingScope(req, res, next) {
       req.activeRole = req.campings[0]?.role || null;
       req.activePermissions = req.campings[0]?.permissions || {};
     }
+    // Un salarié n'a accès qu'à ses écrans (ventes, stock, messages) : tout
+    // le reste de la gestion lui est fermé ici, une fois pour toutes, plutôt
+    // que route par route (beaucoup de lectures n'exigent aucun rôle).
+    if (req.activeRole === 'salarie' && !accesSalarie(req.originalUrl)) {
+      return res.status(403).json({ error: 'Accès réservé à la gestion du camping' });
+    }
     next();
   } catch (e) {
     console.error('[campingScope]', e.message);
     return res.status(500).json({ error: 'Erreur de contexte camping' });
   }
+}
+
+// Adresses ouvertes au rôle « salarie ».
+const ROUTES_SALARIE = ['/api/equipe', '/api/auth', '/api/admin/mes-droits', '/api/notifications', '/api/push'];
+function accesSalarie(url) {
+  const chemin = String(url || '').split('?')[0].replace(/\/+$/, '');
+  return ROUTES_SALARIE.some((p) => chemin === p || chemin.startsWith(p + '/'));
 }
 
 // 3) Exige un rôle sur le camping actif. À placer APRÈS campingScope.
@@ -66,14 +79,16 @@ function requireRole(...roles) {
 // 3bis) Droits fins. Le rôle donne une base ; `permissions` peut accorder ou retirer
 //       explicitement un droit (true/false) pour cet utilisateur sur ce camping.
 const DROITS = ['encaisser', 'facturer', 'gerer_residents', 'gerer_emplacements',
-  'gerer_tarifs', 'relancer', 'messagerie', 'compta', 'admin'];
+  'gerer_tarifs', 'relancer', 'messagerie', 'compta', 'admin', 'equipe'];
 
 // Droits accordés par défaut selon le rôle.
 const DROITS_ROLE = {
-  admin:         { encaisser: true, facturer: true, gerer_residents: true, gerer_emplacements: true, gerer_tarifs: true, relancer: true, messagerie: true, compta: true, admin: true },
-  gestionnaire:  { encaisser: true, facturer: true, gerer_residents: true, gerer_emplacements: true, gerer_tarifs: true, relancer: true, messagerie: true, compta: false, admin: false },
-  comptabilite:  { encaisser: true, facturer: true, gerer_residents: false, gerer_emplacements: false, gerer_tarifs: false, relancer: true, messagerie: false, compta: true, admin: false },
-  lecture:       { encaisser: false, facturer: false, gerer_residents: false, gerer_emplacements: false, gerer_tarifs: false, relancer: false, messagerie: false, compta: false, admin: false },
+  admin:         { encaisser: true, facturer: true, gerer_residents: true, gerer_emplacements: true, gerer_tarifs: true, relancer: true, messagerie: true, compta: true, admin: true, equipe: true },
+  gestionnaire:  { encaisser: true, facturer: true, gerer_residents: true, gerer_emplacements: true, gerer_tarifs: true, relancer: true, messagerie: true, compta: false, admin: false, equipe: true },
+  comptabilite:  { encaisser: true, facturer: true, gerer_residents: false, gerer_emplacements: false, gerer_tarifs: false, relancer: true, messagerie: false, compta: true, admin: false, equipe: false },
+  lecture:       { encaisser: false, facturer: false, gerer_residents: false, gerer_emplacements: false, gerer_tarifs: false, relancer: false, messagerie: false, compta: false, admin: false, equipe: false },
+  // Salarié : ses propres ventes et ses messages (routes/equipe.js), rien d'autre.
+  salarie:       { encaisser: false, facturer: false, gerer_residents: false, gerer_emplacements: false, gerer_tarifs: false, relancer: false, messagerie: false, compta: false, admin: false, equipe: false },
 };
 
 function droitsEffectifs(role, permissions) {
@@ -111,4 +126,4 @@ function authResident(req, res, next) {
   }
 }
 
-module.exports = { auth, campingScope, requireRole, requirePerm, droitsEffectifs, DROITS, DROITS_ROLE, authResident };
+module.exports = { accesSalarie, auth, campingScope, requireRole, requirePerm, droitsEffectifs, DROITS, DROITS_ROLE, authResident };

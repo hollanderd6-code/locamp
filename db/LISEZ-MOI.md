@@ -25,6 +25,7 @@ Exécuter dans l'ordre numérique, dans Supabase → SQL Editor.
 | `18_cloture_cumul` | cumul perpétuel par type de clôture, search_path figé des fonctions fiscales |
 | `19_mise_en_service` | outil de remise à zéro unique des données d'essai d'un camping (mode d'emploi dans le fichier) |
 | `20_emails_residents` | adresses e-mail des résidents en minuscules et sans espaces (connexion au portail) |
+| `21_salaries` | rôle « salarie », produits vendus par l'équipe, ventes (cahier de suivi, hors comptabilité), mouvements de stock, messages camping ↔ salarié |
 
 En gras : reconstitués le 23 août 2026 depuis le schéma réel de la base.
 
