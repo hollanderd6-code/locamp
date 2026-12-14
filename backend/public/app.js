@@ -1069,6 +1069,37 @@ const ELEM_DEFS = {
 const snap = (v) => Math.round(v / SNAP) * SNAP;
 const carteClamp = (v, min, max) => Math.max(min, Math.min(max, v));
 
+/* Copie du plan pour l'impression, styles compris. Le plan est mis en forme
+   par la feuille de style du site (couleurs, polices, étiquettes d'allées),
+   absente de la fenêtre d'impression : imprimé tel quel, il sortait avec
+   des fonds noirs et des textes démesurés. On recopie donc, élément par
+   élément, le style réellement appliqué à l'écran. */
+const PROPS_SVG = ['fill', 'fill-opacity', 'stroke', 'stroke-width', 'stroke-dasharray', 'stroke-opacity',
+  'stroke-linecap', 'stroke-linejoin', 'opacity', 'display', 'visibility', 'font-family', 'font-size',
+  'font-weight', 'font-style', 'letter-spacing', 'text-anchor', 'dominant-baseline', 'paint-order',
+  'text-transform', 'rx', 'ry'];   // les transformations restent en attributs, inchangées
+function svgPourImpression(svg) {
+  const copie = svg.cloneNode(true);
+  const src = [svg, ...svg.querySelectorAll('*')];
+  const dst = [copie, ...copie.querySelectorAll('*')];
+  src.forEach((el, i) => {
+    const cs = getComputedStyle(el);
+    const d = dst[i];
+    const decl = PROPS_SVG.map((k) => {
+      const v = cs.getPropertyValue(k);
+      if (!v || v === 'auto') return '';
+      return `${k}:${v}`;
+    }).filter(Boolean).join(';');
+    d.setAttribute('style', decl);
+  });
+  // Sélection, recherche et poignées d'édition n'ont rien à faire sur papier.
+  copie.classList.remove('filtre');
+  copie.querySelectorAll('.selected').forEach((n) => n.classList.remove('selected'));
+  copie.removeAttribute('width'); copie.removeAttribute('height');
+  copie.setAttribute('style', 'width:100%;height:auto;display:block;background:#F4F2EC');
+  return copie.outerHTML;
+}
+
 window.imprimerCarte = () => {
   const svg = document.querySelector('.map-svg');
   if (!svg) { toast('Ouvre la carte avant d\u2019imprimer', true); return; }
@@ -1078,6 +1109,7 @@ window.imprimerCarte = () => {
   const w = window.open('', '_blank', 'width=1200,height=850');
   if (!w) { toast('Autorise les pop-ups pour imprimer le plan', true); return; }
   w.document.write(`<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>Plan \u2014 ${esc(nom)}</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <style>
       @page{size:A4 landscape;margin:8mm}
       *{box-sizing:border-box}
@@ -1085,14 +1117,16 @@ window.imprimerCarte = () => {
       .hd{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:10px}
       .hd h1{font-size:17px;margin:0}
       .hd .dt{font-size:12px;color:#777}
-      svg{width:100%;height:auto;border:1px solid #e3ddcf;border-radius:8px}
+      svg{width:100%;height:auto;max-height:165mm;border:1px solid #e3ddcf;border-radius:8px;
+        -webkit-print-color-adjust:exact;print-color-adjust:exact}
+      .legend{-webkit-print-color-adjust:exact;print-color-adjust:exact}
       .legend{display:flex;gap:18px;flex-wrap:wrap;font-size:12px;margin-top:12px;color:#444}
       .legend>span{display:inline-flex;align-items:center}
       .legend .dot{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:6px}
       @media print{body{padding:0}.legend{margin-top:8px}}
     </style></head><body>
     <div class="hd"><h1>${esc(nom)} \u2014 plan du camping</h1><span class="dt">${dateStr}</span></div>
-    ${svg.outerHTML}
+    ${svgPourImpression(svg)}
     ${legend ? `<div class="legend">${legend.innerHTML}</div>` : ''}
   </body></html>`);
   w.document.close();
@@ -1269,13 +1303,49 @@ function dessinerElement(el, edit) {
 
 /* Une parcelle : rectangle arrondi, numero, et les initiales de l'occupant
    (l'infobulle et le panneau donnent le nom entier). */
-function pastille(e) {
+const PIN_W = 42, PIN_H = 30, PIN_JEU = 2;   // taille d'une parcelle, écart minimal entre deux
+
+/* Taille de chaque parcelle sur le plan. Une rangée posée plus serrée que
+   la taille d'une parcelle (le plan suit la disposition réelle) faisait
+   chevaucher les pastilles, numéros illisibles. On garde la position
+   choisie et on rétrécit les parcelles qui se touchent, dans le sens où
+   elles sont alignées : en hauteur pour une colonne, en largeur pour une
+   ligne. */
+function taillesPastilles(points) {
+  const t = new Map(points.map((p) => [p.id, { w: PIN_W, h: PIN_H }]));
+  for (let i = 0; i < points.length; i++) {
+    for (let j = i + 1; j < points.length; j++) {
+      const a = points[i], b = points[j];
+      const dx = Math.abs(a.x - b.x), dy = Math.abs(a.y - b.y);
+      if (dx >= PIN_W || dy >= PIN_H) continue;          // pas de chevauchement
+      if (dy / PIN_H >= dx / PIN_W) {                     // empilées : on réduit la hauteur
+        const h = Math.max(12, dy - PIN_JEU);
+        [a, b].forEach((p) => { const z = t.get(p.id); z.h = Math.min(z.h, h); });
+      } else {                                            // côte à côte : on réduit la largeur
+        const w = Math.max(18, dx - PIN_JEU);
+        [a, b].forEach((p) => { const z = t.get(p.id); z.w = Math.min(z.w, w); });
+      }
+    }
+  }
+  return t;
+}
+
+function pastille(e, { w = PIN_W, h = PIN_H } = {}) {
   const S = STATUT_STYLE[etatCarte(e)] || STATUT_STYLE.libre;
   const ini = initiales(e.resident);
-  return `<rect x="-21" y="-15" width="42" height="30" rx="7" fill="${S.fill}" stroke="${S.stroke}"
-      stroke-width="${S.dash ? 1.5 : 1}"${S.dash ? ` stroke-dasharray="${S.dash}"` : ''}></rect>
+  const rect = `<rect x="${-w / 2}" y="${-h / 2}" width="${w}" height="${h}" rx="${Math.min(7, h / 3)}" fill="${S.fill}" stroke="${S.stroke}"
+      stroke-width="${S.dash ? 1.5 : 1}"${S.dash ? ` stroke-dasharray="${S.dash}"` : ''}></rect>`;
+  // Pleine taille : numéro et initiales sur deux lignes.
+  if (h >= 26 && w >= 34) {
+    return `${rect}
     <text y="${ini ? -3 : 0}" style="fill:${S.texte}">${esc(e.numero)}</text>
     ${ini ? `<text class="pin-ini" y="8" style="fill:${S.texte}">${esc(ini)}</text>` : ''}`;
+  }
+  // Parcelle rétrécie : une seule ligne, police ajustée à la place disponible.
+  const ligne = ini && w >= 34 ? `${e.numero} ${ini}` : String(e.numero);
+  const fs = Math.max(6.5, Math.min(10, h - 6, (w - 4) / (ligne.length * 0.62)));
+  return `${rect}
+    <text y="0" style="fill:${S.texte};font-size:${fs.toFixed(1)}px">${esc(ligne)}</text>`;
 }
 
 function renderCarte() {
@@ -1286,10 +1356,13 @@ function renderCarte() {
 
   const decor = st.elements.map((el) => dessinerElement(el, edit)).join('');
   const alleeLibelles = st.elements.map((el) => dessinerLibelleAllee(el)).join('');
-  const pins = placed.map((e) => {
+  const pos = placed.map((e) => {
     const c = carteCoords(e);
-    const x = carteClamp(c.coord_x, CARTE_PAD, CARTE_W - CARTE_PAD);
-    const y = carteClamp(c.coord_y, CARTE_PAD, CARTE_H - CARTE_PAD);
+    return { id: e.id, x: carteClamp(c.coord_x, CARTE_PAD, CARTE_W - CARTE_PAD), y: carteClamp(c.coord_y, CARTE_PAD, CARTE_H - CARTE_PAD) };
+  });
+  const tailles = taillesPastilles(pos);
+  const pins = placed.map((e, i) => {
+    const { x, y } = pos[i];
     const sel = st.selected?.kind === 'emp' && st.selected.id === e.id ? ' selected' : '';
     /* Numero et occupant, normalises une fois au rendu : la recherche n'a
        plus qu'a comparer des chaines, sans retraiter 124 fiches par frappe. */
@@ -1298,7 +1371,7 @@ function renderCarte() {
       data-cherche="${esc(sansAccents(`${e.numero} ${occ}`))}"
       data-num="${esc(e.numero)}" data-occ="${esc(occ.trim())}"
       data-etat="${esc(libelleEtat(e))}" data-code="${etatCarte(e)}">
-      ${pastille(e)}</g>`;
+      ${pastille(e, tailles.get(e.id))}</g>`;
   }).join('');
 
   const n = nbModifs();
