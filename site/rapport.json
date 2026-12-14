@@ -1,202 +1,30 @@
 [
   {
-    "ecran": "gestion-ordi-00-connexion",
-    "ms": 5795,
-    "problemes": []
+    "ecran": "gestion-ordi",
+    "problemes": [
+      "parcours interrompu : connexion refusee : Erreur serveur",
+      "ecran : Locamp L'outil des campings résidentiels E-mail Mot de passe Se connecter Erreur serveur"
+    ]
   },
   {
-    "ecran": "gestion-ordi-01-dashboard",
-    "ms": 694,
-    "problemes": []
+    "ecran": "gestion-tel",
+    "problemes": [
+      "parcours interrompu : connexion refusee : Erreur serveur",
+      "ecran : Locamp L'outil des campings résidentiels E-mail Mot de passe Se connecter Erreur serveur"
+    ]
   },
   {
-    "ecran": "gestion-ordi-02-carte",
-    "ms": 911,
-    "problemes": []
+    "ecran": "portail-tel",
+    "problemes": [
+      "parcours interrompu : connexion refusee : E-mail ou mot de passe incorrect.",
+      "ecran : Mon espace locataire Locamp Adresse e-mail Mot de passe Se connecter E-mail ou mot de passe incorrect. Mot de passe oublié Recevoir un lien de connexion Première visite ? Votre camping vous a envoyé une invitation par e-mail pour activer votre espace."
+    ]
   },
   {
-    "ecran": "gestion-ordi-03-emplacements",
-    "ms": 1135,
-    "problemes": []
-  },
-  {
-    "ecran": "gestion-ordi-04-residents",
-    "ms": 814,
-    "problemes": []
-  },
-  {
-    "ecran": "gestion-ordi-05-contrats",
-    "ms": 821,
-    "problemes": []
-  },
-  {
-    "ecran": "gestion-ordi-06-signatures",
-    "ms": 799,
-    "problemes": []
-  },
-  {
-    "ecran": "gestion-ordi-07-factures",
-    "ms": 755,
-    "problemes": []
-  },
-  {
-    "ecran": "gestion-ordi-08-reglements",
-    "ms": 967,
-    "problemes": []
-  },
-  {
-    "ecran": "gestion-ordi-09-impayes",
-    "ms": 1130,
-    "problemes": []
-  },
-  {
-    "ecran": "gestion-ordi-10-messagerie",
-    "ms": 835,
-    "problemes": []
-  },
-  {
-    "ecran": "gestion-ordi-11-compteurs",
-    "ms": 715,
-    "problemes": []
-  },
-  {
-    "ecran": "gestion-ordi-12-compta",
-    "ms": 808,
-    "problemes": []
-  },
-  {
-    "ecran": "gestion-ordi-13-parametres",
-    "ms": 1575,
-    "problemes": []
-  },
-  {
-    "ecran": "gestion-ordi-14-administration",
-    "ms": 835,
-    "problemes": []
-  },
-  {
-    "ecran": "gestion-tel-00-connexion",
-    "ms": 5046,
-    "problemes": []
-  },
-  {
-    "ecran": "gestion-tel-01-dashboard",
-    "ms": 829,
-    "problemes": []
-  },
-  {
-    "ecran": "gestion-tel-02-carte",
-    "ms": 1053,
-    "problemes": []
-  },
-  {
-    "ecran": "gestion-tel-03-emplacements",
-    "ms": 1153,
-    "problemes": []
-  },
-  {
-    "ecran": "gestion-tel-04-residents",
-    "ms": 941,
-    "problemes": []
-  },
-  {
-    "ecran": "gestion-tel-05-contrats",
-    "ms": 848,
-    "problemes": []
-  },
-  {
-    "ecran": "gestion-tel-06-signatures",
-    "ms": 921,
-    "problemes": []
-  },
-  {
-    "ecran": "gestion-tel-07-factures",
-    "ms": 912,
-    "problemes": []
-  },
-  {
-    "ecran": "gestion-tel-08-reglements",
-    "ms": 1113,
-    "problemes": []
-  },
-  {
-    "ecran": "gestion-tel-09-impayes",
-    "ms": 832,
-    "problemes": []
-  },
-  {
-    "ecran": "gestion-tel-10-messagerie",
-    "ms": 1068,
-    "problemes": []
-  },
-  {
-    "ecran": "gestion-tel-11-compteurs",
-    "ms": 745,
-    "problemes": []
-  },
-  {
-    "ecran": "gestion-tel-12-compta",
-    "ms": 837,
-    "problemes": []
-  },
-  {
-    "ecran": "gestion-tel-13-parametres",
-    "ms": 1509,
-    "problemes": []
-  },
-  {
-    "ecran": "gestion-tel-14-administration",
-    "ms": 813,
-    "problemes": []
-  },
-  {
-    "ecran": "portail-tel-00-connexion",
-    "ms": 2907,
-    "problemes": []
-  },
-  {
-    "ecran": "portail-tel-1-solde",
-    "ms": 729,
-    "problemes": []
-  },
-  {
-    "ecran": "portail-tel-2-factures",
-    "ms": 723,
-    "problemes": []
-  },
-  {
-    "ecran": "portail-tel-3-messages",
-    "ms": 743,
-    "problemes": []
-  },
-  {
-    "ecran": "portail-tel-4-documents",
-    "ms": 742,
-    "problemes": []
-  },
-  {
-    "ecran": "portail-ordi-00-connexion",
-    "ms": 4160,
-    "problemes": []
-  },
-  {
-    "ecran": "portail-ordi-1-solde",
-    "ms": 681,
-    "problemes": []
-  },
-  {
-    "ecran": "portail-ordi-2-factures",
-    "ms": 680,
-    "problemes": []
-  },
-  {
-    "ecran": "portail-ordi-3-messages",
-    "ms": 697,
-    "problemes": []
-  },
-  {
-    "ecran": "portail-ordi-4-documents",
-    "ms": 696,
-    "problemes": []
+    "ecran": "portail-ordi",
+    "problemes": [
+      "parcours interrompu : connexion refusee : E-mail ou mot de passe incorrect.",
+      "ecran : Mon espace locataire Locamp Adresse e-mail Mot de passe Se connecter E-mail ou mot de passe incorrect. Mot de passe oublié · Recevoir un lien de connexion Première visite ? Votre camping vous a envoyé une invitation par e-mail pour activer votre espace."
+    ]
   }
 ]
