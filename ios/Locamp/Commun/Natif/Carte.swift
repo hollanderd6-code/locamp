@@ -31,6 +31,10 @@ struct ElementCarte: Decodable, Identifiable {
 }
 struct ReponseElements: Decodable { let elements: [ElementCarte] }
 
+/// Coordonnee du plan en CGFloat (conversion explicite : les Xcode plus
+/// anciens ne convertissent pas Double en CGFloat tout seuls).
+private extension Montant { var pt: CGFloat { CGFloat(valeur) } }
+
 /// Etat d'un emplacement sur la carte (memes regles et couleurs que le site,
 /// STATUT_STYLE dans backend/public/app.js).
 enum EtatEmpl: String, CaseIterable, Identifiable {
@@ -184,7 +188,7 @@ private struct PlanZoomable: View {
 
     private var places: [Place] {
         emplacements.compactMap { e in
-            guard let x = e.coord_x?.valeur, let y = e.coord_y?.valeur else { return nil }
+            guard let x = e.coord_x?.pt, let y = e.coord_y?.pt else { return nil }
             return Place(emp: e, x: min(max(x, Self.pad), Self.W - Self.pad), y: min(max(y, Self.pad), Self.H - Self.pad))
         }
     }
@@ -221,10 +225,10 @@ private struct PlanZoomable: View {
             r = r.union(CGRect(x: p.x - 34, y: p.y - 46, width: 68, height: 76))
         }
         for el in elements {
-            let x = el.x.valeur, y = el.y.valeur
+            let x = el.x.pt, y = el.y.pt
             switch el.type {
             case "allee", "barriere":
-                let x2 = el.x2?.valeur ?? x + (el.type == "allee" ? 260 : 180), y2 = el.y2?.valeur ?? y
+                let x2 = el.x2?.pt ?? x + (el.type == "allee" ? 260 : 180), y2 = el.y2?.pt ?? y
                 r = r.union(CGRect(x: min(x, x2) - 10, y: min(y, y2) - 10, width: abs(x2 - x) + 20, height: abs(y2 - y) + 20))
             case "arbre":
                 r = r.union(CGRect(x: x - 16, y: y - 17, width: 32, height: 32))
@@ -233,7 +237,7 @@ private struct PlanZoomable: View {
                 r = r.union(CGRect(x: x - l / 2, y: y - 13, width: l, height: 26))
             default:
                 let d = Self.defs[el.type] ?? Self.defs["local"]!
-                r = r.union(CGRect(x: x, y: y, width: el.largeur?.valeur ?? d.w, height: el.hauteur?.valeur ?? d.h))
+                r = r.union(CGRect(x: x, y: y, width: el.largeur?.pt ?? d.w, height: el.hauteur?.pt ?? d.h))
             }
         }
         if r.isNull { return CGRect(x: 0, y: 0, width: Self.W, height: Self.H) }
@@ -317,7 +321,7 @@ private struct PlanZoomable: View {
         var zones: [String: (x1: CGFloat, y1: CGFloat, x2: CGFloat, y2: CGFloat, n: Int, occ: Int)] = [:]
         var ordre: [String] = []
         for e in emplacements {
-            guard let s = e.secteur, !s.isEmpty, let x = e.coord_x?.valeur, let y = e.coord_y?.valeur else { continue }
+            guard let s = e.secteur, !s.isEmpty, let x = e.coord_x?.pt, let y = e.coord_y?.pt else { continue }
             if zones[s] == nil { zones[s] = (x, y, x, y, 0, 0); ordre.append(s) }
             var z = zones[s]!
             z.x1 = min(z.x1, x); z.y1 = min(z.y1, y); z.x2 = max(z.x2, x); z.y2 = max(z.y2, y)
@@ -352,12 +356,12 @@ private struct PlanZoomable: View {
     private func dessinerDecor(_ ctx: inout GraphicsContext) {
         let tries = elements.enumerated().sorted { (Self.couche($0.element.type), $0.offset) < (Self.couche($1.element.type), $1.offset) }
         for el in tries.map(\.element) {
-            let x = el.x.valeur, y = el.y.valeur
+            let x = el.x.pt, y = el.y.pt
             switch el.type {
             case "allee", "barriere":
                 var p = Path()
                 p.move(to: CGPoint(x: x, y: y))
-                p.addLine(to: CGPoint(x: el.x2?.valeur ?? x + (el.type == "allee" ? 260 : 180), y: el.y2?.valeur ?? y))
+                p.addLine(to: CGPoint(x: el.x2?.pt ?? x + (el.type == "allee" ? 260 : 180), y: el.y2?.pt ?? y))
                 if el.type == "allee" {
                     ctx.stroke(p, with: .color(.white), style: StrokeStyle(lineWidth: 20, lineCap: .round))
                 } else {
@@ -376,7 +380,7 @@ private struct PlanZoomable: View {
             default:
                 let d = Self.defs[el.type] ?? Self.defs["local"]!
                 let zone = d.zone
-                let w = el.largeur?.valeur ?? d.w, h = el.hauteur?.valeur ?? d.h
+                let w = el.largeur?.pt ?? d.w, h = el.hauteur?.pt ?? d.h
                 let r = CGRect(x: x, y: y, width: w, height: h)
                 let forme = Path(roundedRect: r, cornerRadius: zone ? 22 : 10)
                 let fond = el.couleur.flatMap(Self.hex) ?? Self.hex(d.fond)
@@ -403,8 +407,8 @@ private struct PlanZoomable: View {
     private func dessinerLibellesAllees(_ ctx: inout GraphicsContext) {
         for el in elements where el.type == "allee" {
             let lib = (el.libelle?.isEmpty == false ? el.libelle! : "Allée").uppercased()
-            let x = el.x.valeur, y = el.y.valeur
-            let x2 = el.x2?.valeur ?? x + 260, y2 = el.y2?.valeur ?? y
+            let x = el.x.pt, y = el.y.pt
+            let x2 = el.x2?.pt ?? x + 260, y2 = el.y2?.pt ?? y
             let mx = x + (x2 - x) * 0.32, my = y + (y2 - y) * 0.32
             let larg = CGFloat(lib.count) * 6.6 + 18
             var c = ctx
