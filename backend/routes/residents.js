@@ -19,6 +19,10 @@ const RES_FIELDS = ['emplacement_id', 'civilite', 'nom', 'prenom', 'date_naissan
 function pick(body, fields) {
   const out = {};
   for (const f of fields) if (body[f] !== undefined) out[f] = body[f];
+  // L'adresse sert d'identifiant au portail locataire : on la range en
+  // minuscules et sans espaces, sinon « Jean.Dupont@gmail.com » (majuscule
+  // mise d'office par le téléphone) ne retrouverait jamais sa fiche.
+  if (typeof out.email === 'string') out.email = out.email.trim().toLowerCase() || null;
   return out;
 }
 

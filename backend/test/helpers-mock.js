@@ -8,6 +8,10 @@ function makeSupabaseMock(store, { version = 1 } = {}) {
       select() { return api; },
       eq(k, v) { rows = rows.filter((r) => r[k] === v); return api; },
       in(k, vals) { rows = rows.filter((r) => vals.includes(r[k])); return api; },
+      ilike(k, pat) { // % et _ comme en SQL, insensible à la casse
+        const rx = new RegExp('^' + String(pat).replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/%/g, '.*').replace(/_/g, '.') + '$', 'i');
+        rows = rows.filter((r) => r[k] != null && rx.test(r[k])); return api;
+      },
       neq(k, v) { rows = rows.filter((r) => r[k] !== v); return api; },
       not(k, op, v) { if (op === 'is' && v === null) rows = rows.filter((r) => r[k] != null); return api; },
       filter(k, op, v) { // seul « cs » (containment jsonb) est utilisé par le code
@@ -33,6 +37,7 @@ function makeSupabaseMock(store, { version = 1 } = {}) {
         const targets = rows;
         return {
           eq(k, v) { (store[table] || []).filter((r) => r[k] === v && targets.includes(r)).forEach((r) => Object.assign(r, patch)); return { then: (res) => Promise.resolve({ data: null, error: null }).then(res) }; },
+          in(k, vals) { (store[table] || []).filter((r) => vals.includes(r[k]) && targets.includes(r)).forEach((r) => Object.assign(r, patch)); return { then: (res) => Promise.resolve({ data: null, error: null }).then(res) }; },
         };
       },
     };

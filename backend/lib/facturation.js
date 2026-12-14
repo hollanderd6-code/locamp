@@ -17,6 +17,31 @@ function addDays(iso, n) {
 function currentPeriode() { return new Date().toISOString().slice(0, 7); } // 'YYYY-MM'
 function periodeLabel(p) { const [y, m] = p.split('-').map(Number); return `${MOIS[m - 1]} ${y}`; }
 
+// La facture de PÉRIODE d'un résident (loyer du mois), par opposition à une
+// facture manuelle qui porte la même période (électricité, prestation…).
+// Une facture manuelle ne doit ni bloquer la facture du mois (loyer non
+// facturé), ni, si elles sont plusieurs, provoquer un doublon.
+// Les factures émises avant le marqueur « origine » sont reconnues à leurs
+// libellés, que seule la facturation de période produit.
+function estFactureDePeriode(f, periode) {
+  const lignes = Array.isArray(f?.lignes) ? f.lignes : [];
+  if (lignes.some((l) => l && l.origine === 'periodique')) return true;
+  const label = periode ? periodeLabel(periode) : null;
+  return lignes.some((l) => {
+    const d = String(l?.designation || '');
+    return d.startsWith('Loyer emplacement')
+      || (label && (d.endsWith(`— ${label}`) || d.includes(`— ${label} (prorata`)));
+  });
+}
+
+async function factureDePeriodeExistante(campingId, residentId, periode) {
+  const { data, error } = await supabase.from('factures').select('id,numero,lignes')
+    .eq('camping_id', campingId).eq('resident_id', residentId).eq('periode', periode)
+    .neq('statut', 'avoir').neq('statut', 'annulee');
+  if (error) throw error;
+  return (data || []).find((f) => estFactureDePeriode(f, periode)) || null;
+}
+
 // Calcule montant_ht par ligne + totaux HT/TVA/TTC (arrondi 2 décimales).
 // Conserve les champs de période (date_debut/date_fin) et déduit les nuits.
 // HT dérivé d'un prix TTC : HT = TTC / (1 + taux/100)
@@ -59,6 +84,10 @@ function computeTotals(lignes) {
       // du brouillon repart du TTC exact (et non du PU HT arrondi) -> pas de dérive.
       ...(hasTtc ? { pu_ttc: Math.round(Number(l.pu_ttc) * 10000) / 10000 } : {}),
       date_debut: l.date_debut || null, date_fin: l.date_fin || null, nuits,
+      // Marqueur interne des lignes produites par la facturation de période
+      // (loyer, lignes récurrentes, taxe de séjour) : distingue la facture
+      // du mois d'une facture manuelle portant la même période.
+      ...(l.origine === 'periodique' ? { origine: 'periodique' } : {}),
     };
   });
   ht = Math.round(ht * 100) / 100;
@@ -104,6 +133,7 @@ function buildLignes(contrat, resident, periode, parametres) {
         : `Loyer emplacement — ${periodeLabel(periode)}`,
       date_debut: dDebut, date_fin: dFin, nuits: activeDays,
       quantite: 1, pu_ttc: montant, taux_tva: tvaLoyer,   // loyer saisi TTC -> HT dérivé
+      origine: 'periodique',
     });
   }
 
@@ -124,6 +154,7 @@ function buildLignes(contrat, resident, periode, parametres) {
       quantite: Number(r.quantite || 1),
       pu_ttc: montant,
       taux_tva: Number(r.taux_tva || 0),
+      origine: 'periodique',
     });
   }
 
@@ -138,6 +169,7 @@ function buildLignes(contrat, resident, periode, parametres) {
         designation: `Taxe de séjour (${personnes} pers. × ${nuits} nuits)`,
         date_debut: dDebut, date_fin: dFin, nuits,
         quantite: 1, pu_ht: montant, taux_tva: 0,
+        origine: 'periodique',
       });
     }
   }
@@ -461,9 +493,7 @@ async function runFacturationResident(campingId, residentId, periode) {
     !(x.date_debut && x.date_debut > end) && !(x.date_fin && x.date_fin < start)) || null;
 
   // Anti-doublon : une seule facture de période par résident (avec ou sans contrat).
-  const { data: existing } = await supabase.from('factures').select('id,numero')
-    .eq('camping_id', campingId).eq('resident_id', residentId).eq('periode', periode)
-    .neq('statut', 'avoir').neq('statut', 'annulee').maybeSingle();
+  const existing = await factureDePeriodeExistante(campingId, residentId, periode);
   if (existing) return { error: `Facture déjà émise pour cette période (${existing.numero})`, code: 409 };
 
   // Config applicable : résident > modèle du logement (live). Résolue AVANT le garde-fou
@@ -557,9 +587,7 @@ async function runFacturationMensuelle(campingId, periode) {
     if (c && c.date_debut && c.date_debut > end) { res.ignores++; continue; }
     if (c && c.date_fin && c.date_fin < start) { res.ignores++; continue; }
 
-    const { data: existing } = await supabase.from('factures').select('id')
-      .eq('camping_id', campingId).eq('resident_id', r.id).eq('periode', periode)
-      .neq('statut', 'avoir').neq('statut', 'annulee').maybeSingle();
+    const existing = await factureDePeriodeExistante(campingId, r.id, periode);
     if (existing) { res.ignores++; continue; }
 
     // Résout la config applicable (résident > modèle du logement) avant construction.
@@ -579,4 +607,4 @@ async function runFacturationMensuelle(campingId, periode) {
   return res;
 }
 
-module.exports = { runFacturationMensuelle, runFacturationResident, emettreFacture, creerFacture, buildLignes, computeTotals, htDepuisTtc, resoudreFacturation, genererPdfFacture, genererProformaPdf, envoyerFactureEmail, currentPeriode };
+module.exports = { estFactureDePeriode, runFacturationMensuelle, runFacturationResident, emettreFacture, creerFacture, buildLignes, computeTotals, htDepuisTtc, resoudreFacturation, genererPdfFacture, genererProformaPdf, envoyerFactureEmail, currentPeriode };

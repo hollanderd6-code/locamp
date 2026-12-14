@@ -19,8 +19,10 @@ async function checkoutFacture(facture, campingId, baseUrl) {
     mode: 'payment',
     line_items: [{ price_data: { currency: 'eur', product_data: { name: `Facture ${facture.numero}` }, unit_amount: Math.round(reste * 100) }, quantity: 1 }],
     metadata: { camping_id: campingId, facture_id: facture.id, resident_id: facture.resident_id || '' },
-    success_url: `${baseUrl}/paiement-ok`,
-    cancel_url: `${baseUrl}/paiement-annule`,
+    // Retour sur l'espace locataire (et non sur l'accueil du logiciel de
+    // gestion, qui affichait l'écran de connexion du camping au locataire).
+    success_url: `${String(baseUrl).replace(/\/$/, '')}/portail/?paiement=ok`,
+    cancel_url: `${String(baseUrl).replace(/\/$/, '')}/portail/?paiement=annule`,
   });
   return { url: session.url };
 }

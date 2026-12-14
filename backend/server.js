@@ -273,6 +273,12 @@ app.get('/portail/connexion', (req, res) => {
   res.redirect(302, `/portail/${t}`);
 });
 
+// Anciennes adresses de retour Stripe (liens de paiement créés avant le
+// correctif) : renvoyées vers l'espace locataire au lieu de l'accueil du
+// logiciel de gestion.
+app.get('/paiement-ok', (req, res) => res.redirect(302, '/portail/?paiement=ok'));
+app.get('/paiement-annule', (req, res) => res.redirect(302, '/portail/?paiement=annule'));
+
 // Health check
 app.get('/health', (req, res) => res.json({ status: 'ok', ts: new Date().toISOString() }));
 

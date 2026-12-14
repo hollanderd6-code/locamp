@@ -3,6 +3,11 @@
 //  L'accès est réservé aux résidents créés par le camping (table residents,
 //  actif = true) : seul un e-mail déjà enregistré peut recevoir un lien de
 //  création de mot de passe. Aucune auto-inscription possible.
+//
+//  Une même adresse peut figurer sur PLUSIEURS fiches actives : un couple
+//  qui loue deux emplacements, un locataire présent dans deux campings.
+//  L'adresse identifie la personne ; le mot de passe vaut donc pour toutes
+//  ses fiches, et la connexion lui fait choisir son espace s'il en a plusieurs.
 // ============================================================
 const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
@@ -11,61 +16,150 @@ const { sendEmail } = require('./email');
 
 const JWT_SECRET = process.env.JWT_SECRET;
 
-const norm = (e) => (e || '').toLowerCase().trim();
+const norm = (e) => String(e || '').toLowerCase().trim();
 // 8 caractères minimum, au moins une lettre et un chiffre (cohérent avec le front).
 const mdpValide = (m) => typeof m === 'string' && /^(?=.*[A-Za-z])(?=.*\d).{8,}$/.test(m);
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const baseUrl = () => (process.env.PUBLIC_APP_URL || '').replace(/\/$/, '');
 
 function sessionToken(r) {
   return jwt.sign({ typ: 'resident', rid: r.id, cid: r.camping_id, email: r.email }, JWT_SECRET, { expiresIn: '7d' });
 }
-function motDePasseToken(r) {
-  return jwt.sign({ typ: 'resident-pwd', rid: r.id, cid: r.camping_id, email: r.email }, JWT_SECRET, { expiresIn: '2h' });
+// Lien « mot de passe oublié » : 2 heures. Invitation envoyée par le camping :
+// 7 jours, le locataire ne lit pas forcément ses e-mails le jour même.
+function motDePasseToken(r, duree = '2h') {
+  return jwt.sign({ typ: 'resident-pwd', rid: r.id, cid: r.camping_id, email: r.email }, JWT_SECRET, { expiresIn: duree });
 }
 function lirePwdJeton(jeton) {
   try { const p = jwt.verify(jeton, JWT_SECRET); return p.typ === 'resident-pwd' ? p : null; }
   catch { return null; }
 }
 
-const CH = 'id,camping_id,nom,prenom,email,actif,mot_de_passe_hash';
+const CH = 'id,camping_id,nom,prenom,email,actif,mot_de_passe_hash,emplacement_id';
+
+// Toutes les fiches ACTIVES portant cette adresse, quelle que soit la casse
+// ou les espaces saisis sur la fiche. ilike sert de pré-filtre (insensible à
+// la casse) ; l'égalité exacte est vérifiée ensuite, ce qui neutralise les
+// caractères joker (_ % *) qu'une adresse peut contenir.
 async function parEmail(email) {
-  const { data } = await supabase.from('residents').select(CH)
-    .eq('email', norm(email)).eq('actif', true).maybeSingle();
-  return data || null;
+  const e = norm(email);
+  if (!e || !e.includes('@')) return [];
+  const { data, error } = await supabase.from('residents').select(CH)
+    .ilike('email', e).eq('actif', true);
+  if (error) throw error;
+  return (data || []).filter((r) => norm(r.email) === e);
 }
 async function parId(id) {
   const { data } = await supabase.from('residents').select(CH).eq('id', id).maybeSingle();
   return data || null;
 }
 
+// Libellé lisible de chaque fiche (« Camping des Pins — emplacement 12 »),
+// pour qu'un locataire à plusieurs espaces sache lequel il ouvre.
+async function libelles(fiches) {
+  const cids = [...new Set(fiches.map((f) => f.camping_id))];
+  const eids = [...new Set(fiches.map((f) => f.emplacement_id).filter(Boolean))];
+  const [{ data: camps }, { data: emps }] = await Promise.all([
+    supabase.from('campings').select('id,nom,raison_sociale').in('id', cids),
+    eids.length ? supabase.from('emplacements').select('id,numero').in('id', eids) : Promise.resolve({ data: [] }),
+  ]);
+  const cn = {}; (camps || []).forEach((c) => { cn[c.id] = c.nom || c.raison_sociale || 'Camping'; });
+  const en = {}; (emps || []).forEach((e) => { en[e.id] = e.numero; });
+  const out = {};
+  for (const f of fiches) {
+    const emp = f.emplacement_id && en[f.emplacement_id] ? ` — emplacement ${en[f.emplacement_id]}` : '';
+    out[f.id] = `${cn[f.camping_id] || 'Camping'}${emp}`;
+  }
+  return out;
+}
+
+function htmlLien({ prenom, intro, lien, bouton }) {
+  return `<p>Bonjour ${esc(prenom || '')},</p>`
+    + `<p>${intro}</p>`
+    + `<p><a href="${lien}" style="display:inline-block;padding:12px 22px;background:#175243;color:#fff;`
+    + `border-radius:8px;text-decoration:none;font-weight:600">${bouton}</a></p>`
+    + `<p style="font-size:13px;color:#444">Si le bouton ne fonctionne pas, copiez ce lien dans votre navigateur :<br>`
+    + `<span style="word-break:break-all">${lien}</span></p>`;
+}
+
 // Envoi du lien de création/réinitialisation. Réponse TOUJOURS générique
 // (pas d'énumération d'e-mails). N'envoie un mail que si l'e-mail est enregistré.
+// Un seul lien suffit même avec plusieurs fiches : le mot de passe choisi
+// s'applique à toutes les fiches de la même adresse.
 async function demanderReset(email) {
   const generic = {
     ok: true,
     message: 'Si votre adresse est enregistrée par le camping, vous allez recevoir un e-mail pour définir votre mot de passe.',
   };
-  const r = await parEmail(email);
-  if (!r) return generic;
+  const fiches = await parEmail(email);
+  if (!fiches.length) return generic;
+  const r = fiches[0];
 
-  const creer = !r.mot_de_passe_hash;
+  const creer = !fiches.some((f) => f.mot_de_passe_hash);
   const tok = motDePasseToken(r);
-  const base = (process.env.PUBLIC_APP_URL || '').replace(/\/$/, '');
-  const lien = `${base}/portail/?${creer ? 'activation' : 'reset'}=${tok}`;
-  const html = `<p>Bonjour ${r.prenom || ''},</p>`
-    + `<p>Pour ${creer ? 'créer' : 'réinitialiser'} le mot de passe de votre espace locataire, `
-    + `cliquez sur le bouton ci-dessous (lien valable 2 heures) :</p>`
-    + `<p><a href="${lien}" style="display:inline-block;padding:12px 22px;background:#175243;color:#fff;`
-    + `border-radius:8px;text-decoration:none;font-weight:600">Définir mon mot de passe</a></p>`
-    + `<p style="font-size:13px;color:#444">Si le bouton ne fonctionne pas, copiez ce lien dans votre navigateur :<br>`
-    + `<span style="word-break:break-all">${lien}</span></p>`;
+  const lien = `${baseUrl()}/portail/?${creer ? 'activation' : 'reset'}=${tok}`;
+  const html = htmlLien({
+    prenom: r.prenom,
+    intro: `Pour ${creer ? 'créer' : 'réinitialiser'} le mot de passe de votre espace locataire, `
+      + 'cliquez sur le bouton ci-dessous (lien valable 2 heures) :',
+    lien, bouton: 'Définir mon mot de passe',
+  });
 
   const out = await sendEmail({
-    to: r.email,
+    to: norm(r.email),
     subject: creer ? 'Créez le mot de passe de votre espace locataire' : 'Réinitialisation de votre mot de passe',
     html,
   });
   if (process.env.PORTAIL_DEV === 'true' && out.skipped) return { ...generic, dev_lien: lien };
   return generic;
+}
+
+// Invitation envoyée par le camping (création du résident ou bouton « Renvoyer
+// l'invitation »). Renvoie { ok, envoye_a, simule?, lien_dev? } ou { error }.
+async function envoyerActivation(residentId, { renvoi = false } = {}) {
+  const r = await parId(residentId);
+  if (!r || !r.actif) return { error: 'Résident introuvable ou inactif' };
+  const email = norm(r.email);
+  if (!email || !email.includes('@')) return { error: 'Aucune adresse e-mail valide sur la fiche' };
+
+  // Adresse déjà activée sur une autre fiche : pas de nouveau mot de passe à
+  // créer, on le prévient simplement que ce nouvel espace est accessible.
+  const fiches = await parEmail(email);
+  const dejaActive = fiches.some((f) => f.mot_de_passe_hash);
+
+  const { data: camp } = await supabase.from('campings').select('nom,raison_sociale').eq('id', r.camping_id).maybeSingle();
+  const nomCamping = camp?.nom || camp?.raison_sociale || 'votre camping';
+
+  let lien, html;
+  if (dejaActive) {
+    lien = `${baseUrl()}/portail/`;
+    html = htmlLien({
+      prenom: r.prenom,
+      intro: `Votre espace locataire de <b>${esc(nomCamping)}</b> est accessible avec votre adresse `
+        + `<b>${esc(email)}</b> et votre mot de passe habituel.`,
+      lien, bouton: 'Ouvrir mon espace',
+    });
+  } else {
+    lien = `${baseUrl()}/portail/?activation=${motDePasseToken(r, '7d')}`;
+    html = htmlLien({
+      prenom: r.prenom,
+      intro: `<b>${esc(nomCamping)}</b> vous ouvre un espace locataire : factures, paiements, documents et messages. `
+        + 'Pour l’activer, choisissez votre mot de passe (lien valable 7 jours) :',
+      lien, bouton: 'Activer mon espace',
+    });
+  }
+
+  const out = await sendEmail({
+    to: email,
+    subject: renvoi || !dejaActive ? `Votre espace locataire — ${nomCamping}` : `Nouvel espace locataire — ${nomCamping}`,
+    html,
+  });
+  return {
+    ok: true,
+    envoye_a: email,
+    simule: !!out.skipped,
+    lien_dev: process.env.PORTAIL_DEV === 'true' && out.skipped ? lien : undefined,
+  };
 }
 
 // Vérifie le lien avant d'afficher le formulaire (renvoie l'e-mail + statut).
@@ -74,38 +168,53 @@ async function verifierActivation(jeton) {
   if (!p) return { error: 'Lien invalide ou expiré. Redemandez-en un depuis « Mot de passe oublié ».' };
   const r = await parId(p.rid);
   if (!r || !r.actif) return { error: 'Compte introuvable.' };
-  return { email: r.email, deja_actif: !!r.mot_de_passe_hash };
+  return { email: norm(r.email), deja_actif: !!r.mot_de_passe_hash };
 }
 
-// Définit (ou redéfinit) le mot de passe puis ouvre la session.
+// Définit (ou redéfinit) le mot de passe — sur TOUTES les fiches actives de
+// la même adresse — puis ouvre la session.
 async function definirMotDePasse(jeton, mot_de_passe) {
   const p = lirePwdJeton(jeton);
   if (!p) return { error: 'Lien invalide ou expiré. Redemandez-en un.', code: 410 };
   if (!mdpValide(mot_de_passe)) return { error: '8 caractères minimum, dont au moins une lettre et un chiffre.', code: 400 };
   const r = await parId(p.rid);
   if (!r || !r.actif) return { error: 'Compte introuvable.', code: 404 };
+
   const hash = await bcrypt.hash(mot_de_passe, 10);
-  const { error } = await supabase.from('residents').update({ mot_de_passe_hash: hash }).eq('id', r.id);
+  const fiches = await parEmail(r.email);
+  const ids = [...new Set([r.id, ...fiches.map((f) => f.id)])];
+  const { error } = await supabase.from('residents').update({ mot_de_passe_hash: hash }).in('id', ids);
   if (error) return { error: 'Enregistrement impossible. La migration db/15_portail_mdp.sql a-t-elle été exécutée ?', code: 500 };
   return { token: sessionToken(r) };
 }
 
 // Connexion e-mail + mot de passe (le mode principal dans l'app).
+// Une seule fiche correspond : { token }. Plusieurs : { espaces: [{ token, libelle }] },
+// le portail demande alors lequel ouvrir.
 async function connexion(email, mot_de_passe) {
-  const r = await parEmail(email);
-  if (!r || !r.mot_de_passe_hash) {
-    if (r && !r.mot_de_passe_hash) {
-      return { error: 'Compte non activé. Cliquez sur « Mot de passe oublié » pour définir votre mot de passe.', code: 403, non_active: true };
-    }
-    return { error: 'E-mail ou mot de passe incorrect.', code: 401 };
+  const fiches = await parEmail(email);
+  if (!fiches.length) return { error: 'E-mail ou mot de passe incorrect.', code: 401 };
+  const avecMdp = fiches.filter((f) => f.mot_de_passe_hash);
+  if (!avecMdp.length) {
+    return { error: 'Compte non activé. Cliquez sur « Mot de passe oublié » pour définir votre mot de passe.', code: 403, non_active: true };
   }
-  const ok = await bcrypt.compare(mot_de_passe || '', r.mot_de_passe_hash);
-  if (!ok) return { error: 'E-mail ou mot de passe incorrect.', code: 401 };
-  return { token: sessionToken(r) };
+  const ok = [];
+  for (const f of avecMdp) {
+    if (await bcrypt.compare(mot_de_passe || '', f.mot_de_passe_hash)) ok.push(f);
+  }
+  if (!ok.length) return { error: 'E-mail ou mot de passe incorrect.', code: 401 };
+  if (ok.length === 1) return { token: sessionToken(ok[0]) };
+
+  const noms = await libelles(ok);
+  return { espaces: ok.map((f) => ({ token: sessionToken(f), libelle: noms[f.id] })) };
 }
 
 module.exports = {
+  norm,
+  parEmail,
+  libelles,
   demanderReset,
+  envoyerActivation,
   verifierActivation,
   activerCompte: definirMotDePasse,
   reinitialiser: definirMotDePasse,
