@@ -3140,7 +3140,10 @@ window.formResident = async (id = null) => {
       <label>Prénom<input name="prenom" value="${v('prenom')}"></label>
       <label>E-mail<input name="email" type="email" value="${v('email')}"></label>
       <label>Téléphone<input name="telephone" type="tel" placeholder="06 12 34 56 78" value="${v('telephone')}"></label>
-      <label>Emplacement<select name="emplacement_id"><option value="">— aucun —</option>${dispo.map((e) => `<option value="${e.id}" ${r && r.emplacement_id === e.id ? 'selected' : ''}>${esc(e.numero)} (${esc(e.secteur || '')})</option>`).join('')}</select></label>
+      <label>Emplacement<select name="emplacement_id"><option value="">— aucun —</option>${dispo
+        // Ordre des numéros (9 avant 10), secteur seulement s'il existe.
+        .sort((a, b) => String(a.numero).localeCompare(String(b.numero), 'fr', { numeric: true, sensitivity: 'base' }))
+        .map((e) => `<option value="${e.id}" ${r && r.emplacement_id === e.id ? 'selected' : ''}>${esc(e.numero)}${e.secteur ? ` · ${esc(e.secteur)}` : ''}</option>`).join('')}</select></label>
       <label class="full">Adresse<input name="adresse" value="${v('adresse')}"></label>
       <label>Date de naissance<input name="date_naissance" type="date" value="${v('date_naissance')}"></label>
       <label>Nationalité<input name="nationalite" value="${v('nationalite')}"></label>

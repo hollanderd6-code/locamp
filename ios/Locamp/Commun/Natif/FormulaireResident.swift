@@ -56,7 +56,7 @@ struct FormulaireResident: View {
                     Picker("Emplacement", selection: $emplacementId) {
                         Text("Aucun").tag("")
                         ForEach(emplacements) { e in
-                            Text([e.numero?.valeur, e.secteur].compactMap { $0 }.joined(separator: " · ")).tag(e.id)
+                            Text([e.numero?.valeur, e.secteur].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")).tag(e.id)
                         }
                     }
                 }
@@ -111,7 +111,9 @@ struct FormulaireResident: View {
             if let d = Fmt.date(r.assurance_expire_le) { avecAssurance = true; assuranceFin = d }
             assuranceRef = r.assurance_ref ?? ""; notes = r.notes_internes ?? ""; actif = r.actif != false
         }
-        emplacements = (try? await ClientAPI.partage.requete("/api/emplacements", as: ReponseEmplacements.self).emplacements) ?? []
+        // Ordre des numeros (9 avant 10), comme sur le site.
+        emplacements = ((try? await ClientAPI.partage.requete("/api/emplacements", as: ReponseEmplacements.self).emplacements) ?? [])
+            .sorted { ($0.numero?.valeur ?? "").localizedStandardCompare($1.numero?.valeur ?? "") == .orderedAscending }
     }
 
     private func enregistrer() async {
