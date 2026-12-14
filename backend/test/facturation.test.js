@@ -87,3 +87,22 @@ test('buildLignes — pas de loyer si montant nul', () => {
   const l = buildLignes({ montant_mensuel: 0 }, {}, '2026-07', paramsLoyer);
   assert.equal(l.length, 0);
 });
+// ---- Facture de période vs facture manuelle de la même période ----
+const { estFactureDePeriode } = require('../lib/facturation');
+
+test('PÉRIODE — les lignes de la facturation du mois sont marquées', () => {
+  const lignes = buildLignes(null, { facturation: { loyer_mensuel: 400 } }, '2026-12', {});
+  const t = computeTotals(lignes);
+  assert.ok(t.lignes.every((l) => l.origine === 'periodique'));
+  assert.equal(estFactureDePeriode({ lignes: t.lignes }, '2026-12'), true);
+});
+
+test('PÉRIODE — une facture manuelle de la même période ne bloque pas le loyer', () => {
+  const manuelle = computeTotals([{ designation: 'Électricité 120 kWh', quantite: 1, pu_ttc: 46.8, taux_tva: 20 }]);
+  assert.equal(estFactureDePeriode({ lignes: manuelle.lignes }, '2026-12'), false);
+});
+
+test('PÉRIODE — une facture du mois émise avant le marqueur est reconnue', () => {
+  const ancienne = [{ designation: 'Loyer emplacement — Décembre 2026', quantite: 1, pu_ht: 400 }];
+  assert.equal(estFactureDePeriode({ lignes: ancienne }, '2026-12'), true);
+});

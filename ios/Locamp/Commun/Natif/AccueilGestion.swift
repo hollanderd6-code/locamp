@@ -17,8 +17,7 @@ struct AccueilGestionView: View {
         async let t = api.requete("/api/dashboard" + ex, as: TableauDeBord.self)
         async let e = try? api.requete("/api/echeances?horizon=60", as: ReponseEcheances.self)
         async let p = try? api.requete("/api/prestations?statut=en_cours", as: ReponsePrestations.self)
-        struct NL: Decodable { let total: Int }
-        async let m = try? api.requete("/api/messages/non-lus", as: NL.self)
+        async let m = try? api.requete("/api/messages/non-lus", as: MessagesNonLus.self)
         let (tdb, ech, pre, msg) = try await (t, e, p, m)
         let prest = pre?.prestations ?? []
         return Donnees(tdb: tdb, echeances: ech?.echeances ?? [],
@@ -127,26 +126,32 @@ struct AccueilGestionView: View {
         let elements: [Echeance]
     }
 
-    private func groupes(_ liste: [Echeance]) -> [GroupeAFaire] {
-        Dictionary(grouping: liste) { "\($0.type)-\($0.statut)" }.map { cle, el in
-            let e = el[0]
-            let n = el.count
-            let (titre, ordre): (String, Int) = {
-                switch (e.type, e.statut) {
-                case ("assurance", "expiree"): return ("Assurance expirée", 0)
-                case ("assurance", "manquante"): return ("Attestation d'assurance manquante", 2)
-                case ("assurance", _): return ("Assurance à renouveler", 3)
-                case ("contrat", "expiree"): return ("Contrat échu", 1)
-                case ("contrat", _): return ("Contrat à renouveler", 4)
-                case (_, "expiree"): return ("Document échu", 1)
-                default: return ("Document arrivant à échéance", 5)
-                }
-            }()
-            return GroupeAFaire(id: cle, titre: n > 1 ? "\(titre) · \(n)" : titre, symbole: e.symbole,
-                                couleur: e.statut == "a_venir" ? .orange : .red, ordre: ordre,
-                                elements: el.sorted { ($0.jours_restants ?? -9999) < ($1.jours_restants ?? -9999) })
+    /// Titre et rang d'urgence d'un groupe (0 = le plus urgent).
+    private static func nature(_ e: Echeance) -> (titre: String, ordre: Int) {
+        switch (e.type, e.statut) {
+        case ("assurance", "expiree"): return ("Assurance expirée", 0)
+        case ("assurance", "manquante"): return ("Attestation d'assurance manquante", 2)
+        case ("assurance", _): return ("Assurance à renouveler", 3)
+        case ("contrat", "expiree"): return ("Contrat échu", 1)
+        case ("contrat", _): return ("Contrat à renouveler", 4)
+        case (_, "expiree"): return ("Document échu", 1)
+        default: return ("Document arrivant à échéance", 5)
         }
-        .sorted { $0.ordre < $1.ordre }
+    }
+
+    private func groupes(_ liste: [Echeance]) -> [GroupeAFaire] {
+        let parCle: [String: [Echeance]] = Dictionary(grouping: liste) { e in e.type + "-" + e.statut }
+        var resultat: [GroupeAFaire] = []
+        for (cle, elements) in parCle {
+            guard let e = elements.first else { continue }
+            let n = Self.nature(e)
+            let tries = elements.sorted { a, b in (a.jours_restants ?? -9999) < (b.jours_restants ?? -9999) }
+            let titre = elements.count > 1 ? n.titre + " · " + String(elements.count) : n.titre
+            let couleur: Color = e.statut == "a_venir" ? .orange : .red
+            resultat.append(GroupeAFaire(id: cle, titre: titre, symbole: e.symbole, couleur: couleur,
+                                         ordre: n.ordre, elements: tries))
+        }
+        return resultat.sorted { a, b in a.ordre < b.ordre }
     }
 
     @ViewBuilder private func aFaire(_ d: Donnees) -> some View {
@@ -234,6 +239,12 @@ private struct GroupeAFaireVue: View {
 }
 
 struct ResidentCible: Identifiable, Hashable { let id: String }
+
+/// Reponse de /api/messages/non-lus. Declaree ici et non dans la fermeture
+/// de chargement : Swift 6.4 (Xcode 27) plante sur un type local declare dans
+/// l'initialiseur d'une propriete @State (« Global is external, but doesn't
+/// have external or weak linkage »).
+struct MessagesNonLus: Decodable { let total: Int }
 
 /// Une tuile d'indicateur, touchable.
 struct Indicateur: View {

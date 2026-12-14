@@ -251,13 +251,14 @@ router.post('/facture/:id/lien-paiement', requirePerm('encaisser'), async (req, 
     const reste = Math.round((Number(f.total_ttc) - Number(f.montant_regle)) * 100) / 100;
     if (reste <= 0) return res.status(400).json({ error: 'Facture déjà réglée' });
 
-    const base = process.env.PUBLIC_APP_URL || `https://${req.headers.host}`;
+    const base = (process.env.PUBLIC_APP_URL || `https://${req.headers.host}`).replace(/\/$/, '');
     const session = await stripe.checkout.sessions.create({
       mode: 'payment',
       line_items: [{ price_data: { currency: 'eur', product_data: { name: `Facture ${f.numero}` }, unit_amount: Math.round(reste * 100) }, quantity: 1 }],
       metadata: { camping_id: req.activeCampingId, facture_id: f.id, resident_id: f.resident_id || '' },
-      success_url: `${base}/paiement-ok`,
-      cancel_url: `${base}/paiement-annule`,
+      // Le lien est payé par le locataire : retour sur son espace.
+      success_url: `${base}/portail/?paiement=ok`,
+      cancel_url: `${base}/portail/?paiement=annule`,
     });
     await writeAudit(req, { action: 'create', entite: 'stripe_session', entite_id: session.id, apres: { facture: f.numero, montant: reste } });
     res.json({ url: session.url });

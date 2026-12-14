@@ -28,7 +28,7 @@ async function api(path, opts = {}) {
   return data;
 }
 
-const ECRANS = ['#ecran-connexion', '#ecran-activation', '#ecran-oubli', '#ecran-email', '#ecran-envoye', '#espace'];
+const ECRANS = ['#ecran-connexion', '#ecran-activation', '#ecran-oubli', '#ecran-email', '#ecran-envoye', '#ecran-espaces', '#espace'];
 function show(id) {
   ECRANS.forEach((s) => $(s)?.classList.add('hidden'));
   $(id).classList.remove('hidden');
@@ -46,6 +46,8 @@ async function boot() {
   const activation = p.get('activation');
   const reset = p.get('reset');
   const magic = p.get('token');
+  const paiement = p.get('paiement');   // retour de Stripe Checkout
+  if (paiement) history.replaceState({}, '', '/portail/');
 
   // 1. Lien d'activation (première connexion) : le clic prouve que l'adresse est bien la sienne
   if (activation) {
@@ -89,9 +91,15 @@ async function boot() {
 
   // 4. Session déjà ouverte
   if (RTOKEN) {
-    try { await chargerEspace(); show('#espace'); return; }
+    try {
+      await chargerEspace(); show('#espace');
+      if (paiement === 'ok') toast('Paiement reçu, merci ! Il apparaîtra sur votre facture dans quelques instants.');
+      else if (paiement === 'annule') toast('Paiement annulé : rien n\u2019a été débité.', true);
+      return;
+    }
     catch { logout(); }
   }
+  if (paiement === 'ok') toast('Paiement reçu, merci ! Connectez-vous pour voir votre facture.');
   show('#ecran-connexion');
 }
 
@@ -119,12 +127,30 @@ $('#form-connexion').addEventListener('submit', async (e) => {
       method: 'POST',
       body: { email: $('#cx-email').value.trim(), mot_de_passe: $('#cx-mdp').value },
     });
+    if (d.espaces) {
+      btn.disabled = false; btn.textContent = 'Se connecter';
+      choisirEspace(d.espaces);
+      return;
+    }
     await ouvrirSession(d.token);
   } catch (err) {
     erreurCx(err.message);
     btn.disabled = false; btn.textContent = 'Se connecter';
   }
 });
+
+/* ---------- plusieurs espaces pour la même adresse ---------- */
+function choisirEspace(espaces) {
+  const liste = $('#liste-espaces');
+  liste.innerHTML = espaces.map((e, i) =>
+    `<button class="btn btn-primary btn-block" data-i="${i}" style="margin-top:10px">${esc(e.libelle)}</button>`).join('');
+  liste.querySelectorAll('button').forEach((b) => b.addEventListener('click', async () => {
+    try { await ouvrirSession(espaces[Number(b.dataset.i)].token); }
+    catch (err) { toast(err.message, true); }
+  }));
+  show('#ecran-espaces');
+}
+$('#lien-retour-cx3').addEventListener('click', (e) => { e.preventDefault(); show('#ecran-connexion'); });
 
 /* ---------- activation / nouveau mot de passe ---------- */
 $('#form-activation').addEventListener('submit', async (e) => {

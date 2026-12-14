@@ -26,29 +26,37 @@ async function auditPortail(req, resident, action, extra = {}) {
 
 // ---------- Demande d'accès (lien magique) ----------
 // POST /api/portail/demande-acces { email }
+// Une adresse peut porter plusieurs fiches (deux emplacements, deux campings) :
+// un seul e-mail part, avec un lien par espace.
 router.post('/demande-acces', async (req, res) => {
   try {
     const email = (req.body?.email || '').toLowerCase().trim();
     if (!email) return res.status(400).json({ error: 'email requis' });
 
-    const { data: resident } = await supabase.from('residents')
-      .select('id,camping_id,nom,prenom,email').eq('email', email).eq('actif', true).maybeSingle();
-
     // Réponse générique (pas d'énumération d'emails)
     const generic = { ok: true, message: 'Si un compte existe, un e-mail de connexion a été envoyé.' };
 
-    if (resident) {
-      const magic = jwt.sign({ typ: 'resident-magic', rid: resident.id, cid: resident.camping_id, email: resident.email },
-        JWT_SECRET, { expiresIn: '30m' });
-      const base = process.env.PUBLIC_APP_URL || `https://${req.headers.host}`;
-      const lien = `${base}/portail/?token=${magic}`;
-      const html = `<p>Bonjour ${resident.prenom || ''},</p>`
+    const pauthM = require('../lib/portail-auth');
+    const fiches = await pauthM.parEmail(email);
+    if (fiches.length) {
+      const base = (process.env.PUBLIC_APP_URL || `https://${req.headers.host}`).replace(/\/$/, '');
+      const noms = fiches.length > 1 ? await pauthM.libelles(fiches) : {};
+      const liens = fiches.map((r) => {
+        const magic = jwt.sign({ typ: 'resident-magic', rid: r.id, cid: r.camping_id, email: r.email },
+          JWT_SECRET, { expiresIn: '30m' });
+        return { r, magic, lien: `${base}/portail/?token=${magic}` };
+      });
+      const prenom = String(fiches[0].prenom || '').replace(/[&<>"']/g, '');
+      const html = `<p>Bonjour ${prenom},</p>`
         + `<p>Voici votre lien de connexion à votre espace locataire (valable 30 minutes) :</p>`
-        + `<p><a href="${lien}">Accéder à mon espace</a></p>`;
-      const out = await sendEmail({ to: resident.email, subject: 'Votre accès à l\u2019espace locataire', html });
-      await auditPortail(req, { camping_id: resident.camping_id, email: resident.email }, 'portail_demande_acces');
+        + liens.map((l) => `<p><a href="${l.lien}">Accéder à mon espace${fiches.length > 1
+          ? ' — ' + String(noms[l.r.id] || '').replace(/[&<>"']/g, '') : ''}</a></p>`).join('');
+      const out = await sendEmail({ to: email, subject: 'Votre accès à l\u2019espace locataire', html });
+      for (const l of liens) await auditPortail(req, { camping_id: l.r.camping_id, email }, 'portail_demande_acces');
       // Aide au test si e-mail non configuré et mode dev activé
-      if (process.env.PORTAIL_DEV === 'true' && out.skipped) return res.json({ ...generic, dev_token: magic, dev_lien: lien });
+      if (process.env.PORTAIL_DEV === 'true' && out.skipped) {
+        return res.json({ ...generic, dev_token: liens[0].magic, dev_lien: liens[0].lien });
+      }
     }
     res.json(generic);
   } catch (e) { console.error('[portail:demande]', e.message); res.status(500).json({ error: 'Erreur serveur' }); }
@@ -103,7 +111,11 @@ router.post('/connexion', async (req, res) => {
   try {
     const out = await pauth.connexion(req.body?.email, req.body?.mot_de_passe);
     if (out.error) return res.status(out.code || 401).json({ error: out.error, non_active: out.non_active });
-    await auditPortail(req, { email: (req.body?.email || '').toLowerCase() }, 'portail_connexion');
+    await auditPortail(req, { email: pauth.norm(req.body?.email) }, 'portail_connexion');
+    // Plusieurs espaces pour la même adresse : le portail web fait choisir.
+    // « token » (le premier espace) reste fourni pour les apps natives déjà
+    // installées, qui ne lisent que ce champ.
+    if (out.espaces) return res.json({ token: out.espaces[0].token, espaces: out.espaces });
     res.json({ token: out.token });
   } catch (e) { console.error('[portail:connexion]', e.message); res.status(500).json({ error: 'Erreur serveur' }); }
 });
