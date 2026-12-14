@@ -569,7 +569,7 @@ function _majEnveloppe() {
   /* Le role du compte sur ce camping. (L'ancien test lisait window.MES_DROITS,
      toujours vide : MES_DROITS est un « let », pas une propriete de window,
      et tout le monde s'affichait « Gestionnaire ».) */
-  const ROLES = { admin: 'Administrateur', gestionnaire: 'Gestionnaire', comptabilite: 'Comptabilité', lecture: 'Lecture seule' };
+  const ROLES = { admin: 'Administrateur', gestionnaire: 'Gestionnaire', comptabilite: 'Comptabilité', lecture: 'Lecture seule', salarie: 'Salarié' };
   poser('user-role', ROLES[MON_ROLE] || (MES_DROITS.admin ? 'Administrateur' : 'Gestionnaire'));
 
   const camping = document.getElementById('camping-select');
@@ -623,7 +623,8 @@ function chargerPdfJs() {
   });
 }
 
-const routes = { dashboard: vueDashboard, carte: vueCarte, residents: vueResidents, emplacements: vueEmplacements, contrats: vueContrats, factures: vueFactures, reglements: vueReglements, impayes: vueImpayes, compteurs: vueCompteurs, messagerie: vueMessagerie, compta: vueCompta, signatures: vueSignatures, parametres: vueParametres, administration: vueAdministration };
+const routes = { dashboard: vueDashboard, carte: vueCarte, residents: vueResidents, emplacements: vueEmplacements, contrats: vueContrats, factures: vueFactures, reglements: vueReglements, impayes: vueImpayes, compteurs: vueCompteurs, messagerie: vueMessagerie, compta: vueCompta, signatures: vueSignatures, parametres: vueParametres, administration: vueAdministration,
+  equipe: vueEquipe, stock: vueStock, 'equipe-messages': vueEquipeMessages, salaries: vueSalaries, caisse: vueCaisse, 'mes-messages': vueMesMessages };
 /* ---- Menu a 8 entrees ----
    Chaque entree du menu regroupe des ecrans voisins, presentes en onglets
    en tete de page (.sous-nav). Les adresses ne changent pas : #/reglements
@@ -633,6 +634,7 @@ const GROUPES_NAV = {
   residents: [['residents', 'Résidents'], ['contrats', 'Contrats'], ['signatures', 'Signatures']],
   factures: [['factures', 'Factures'], ['reglements', 'Règlements'], ['impayes', 'Impayés']],
   parametres: [['parametres', 'Camping'], ['administration', 'Utilisateurs', 'admin']],
+  equipe: [['equipe', 'Ventes'], ['stock', 'Stock'], ['equipe-messages', 'Messages'], ['salaries', 'Salariés']],
 };
 function groupeNav(name) {
   for (const [g, ecrans] of Object.entries(GROUPES_NAV)) {
@@ -675,12 +677,19 @@ function route() {
     carteState = null;
   }
   _hashPrec = location.hash;
+  appliquerModeEquipe();
+  // Un salarié n'a que deux écrans ; toute autre adresse le ramène aux ventes.
+  if (estModeSalarie() && !ecranSalarie(name)) {
+    if (location.hash !== '#/caisse') { location.hash = '#/caisse'; return; }
+  }
   const groupe = groupeNav(name);
   document.querySelectorAll('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === groupe));
   _sousNavEcran = (GROUPES_NAV[groupe] && !(name === 'residents' && param)) ? name : null;
   ($('#main').innerHTML = '<p class="muted">Chargement…</p>');
   const fn = (name === 'residents' && param) ? () => vueFicheClient(param) : (routes[name] || vueDashboard);
   fn().catch((e) => { $('#main').innerHTML = `<p class="form-error">${esc(e.message)}</p>`; });
+  majBadgesEquipe();
+  if (estModeSalarie()) return;   // le salarié n'a accès ni aux messages des résidents ni aux impayés
   majBadgeMessagerie();
   majBadgeImpayes();
 }
@@ -2289,7 +2298,7 @@ async function vueFicheClient(id) {
         <h1>${esc(r.civilite || '')} ${esc(r.prenom || '')} ${esc(r.nom)}</h1>
         <div class="muted">
           ${emplacement ? `<strong style="color:var(--encre)">${esc(emplacement.numero)}</strong>${emplacement.secteur ? ' · ' + esc(emplacement.secteur) : ''}` : 'Aucun emplacement'}
-          ${r.telephone ? ' · ' + esc(r.telephone) : ' · <span style="color:var(--rouge)">téléphone manquant</span>'}
+          ${r.telephone ? ' · ' + esc(r.telephone) : (r.email ? '' : ' · <span style="color:var(--rouge)">aucun contact</span>')}
           ${r.email ? ' · ' + esc(r.email) : ''}
           ${r.compte_comptable ? ' · compte ' + esc(r.compte_comptable) : ''}
         </div>
@@ -3042,7 +3051,8 @@ window.voirDoc = async (id) => {
 };
 
 /* Création ET modification d'un résident (un seul formulaire).
-   Le téléphone est requis : il sert à l'identification par code SMS à la signature. */
+   Au moins un moyen de contact est requis : e-mail OU téléphone (l'un ou
+   l'autre suffit). Le serveur applique la même règle. */
 window.formResident = async (id = null) => {
   const [{ emplacements }, r] = await Promise.all([
     api('/api/emplacements'),
@@ -3064,13 +3074,13 @@ window.formResident = async (id = null) => {
       <label>Nom *<input name="nom" required value="${v('nom')}"></label>
       <label>Prénom<input name="prenom" value="${v('prenom')}"></label>
       <label>E-mail<input name="email" type="email" value="${v('email')}"></label>
-      <label>Téléphone *<input name="telephone" type="tel" required placeholder="06 12 34 56 78" value="${v('telephone')}"></label>
+      <label>Téléphone<input name="telephone" type="tel" placeholder="06 12 34 56 78" value="${v('telephone')}"></label>
       <label>Emplacement<select name="emplacement_id"><option value="">— aucun —</option>${dispo.map((e) => `<option value="${e.id}" ${r && r.emplacement_id === e.id ? 'selected' : ''}>${esc(e.numero)} (${esc(e.secteur || '')})</option>`).join('')}</select></label>
       <label class="full">Adresse<input name="adresse" value="${v('adresse')}"></label>
       <label>Date de naissance<input name="date_naissance" type="date" value="${v('date_naissance')}"></label>
       <label>Nationalité<input name="nationalite" value="${v('nationalite')}"></label>
       <label class="full">Notes internes<input name="notes_internes" value="${v('notes_internes')}"></label>
-      <p class="muted full" style="margin:-4px 0 2px;font-size:12.5px">Le téléphone permet d'envoyer le code de sécurité par SMS lors des signatures.</p>
+      <p class="muted full" id="res-contact-aide" style="margin:-4px 0 2px;font-size:12.5px">Renseignez au moins l\u2019un des deux : e-mail ou téléphone. L\u2019e-mail permet l\u2019invitation à l\u2019espace locataire, le téléphone l\u2019envoi de SMS.</p>
 
             <div class="full" style="margin-top:6px"><strong>Assurance</strong>
         <p class="muted" style="margin:4px 0 0;font-size:12.5px">Date de fin de l\u2019attestation en cours : des rappels automatiques partent avant l\u2019échéance (60/30/7 jours).</p>
@@ -3092,6 +3102,13 @@ window.formResident = async (id = null) => {
   $('#f-res').addEventListener('submit', async (e) => {
     e.preventDefault();
     const body = Object.fromEntries(new FormData(e.target).entries());
+    if (!String(body.email || '').trim() && !String(body.telephone || '').trim()) {
+      const aide = $('#res-contact-aide');
+      if (aide) aide.style.color = 'var(--rouge)';
+      toast('Indiquez au moins une adresse e-mail ou un numéro de téléphone.', true);
+      e.target.querySelector('[name=email]').focus();
+      return;
+    }
     // en modification, un champ vidé doit être effacé -> on n'élague qu'à la création
     if (!r) { for (const k in body) if (body[k] === '') delete body[k]; }
     else { for (const k in body) if (body[k] === '') body[k] = null; }
@@ -7477,4 +7494,435 @@ window.modifierEmplacement = async (id) => {
       route();
     } catch (err) { toast(err.message, true); }
   });
+};
+
+/* ================= ÉQUIPE : salariés, ventes, stock =================
+   Deux publics (voir routes/equipe.js) :
+   - la gestion : menu « Équipe » (ventes, stock, messages, salariés) ;
+   - le salarié (rôle « salarie ») : il ne voit QUE « Ventes » et
+     « Messages ». Le serveur lui ferme tout le reste de l'API.
+   Une vente est un cahier de suivi : ni facture, ni encaissement. */
+
+const EQ_MODES = { especes: 'Espèces', carte: 'Carte', cheque: 'Chèque', autre: 'Autre' };
+// Déclarations de fonction (hissées) : route() les appelle et ce bloc est
+// en fin de fichier.
+function ecranSalarie(nom) { return nom === 'caisse' || nom === 'mes-messages'; }
+function estModeSalarie() { return MON_ROLE === 'salarie'; }
+const eqHeure = (d) => new Date(d).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+const eqJour = (d = new Date()) => d.toLocaleDateString('sv-SE', { timeZone: 'Europe/Paris' });
+
+/* Le menu suit le rôle : appelé à chaque changement d'écran. */
+function appliquerModeEquipe() {
+  document.body.classList.toggle('mode-salarie', estModeSalarie());
+  const n = $('#nav-equipe');
+  if (n) n.classList.toggle('hidden', !MES_DROITS.equipe);
+}
+
+async function majBadgesEquipe() {
+  try {
+    if (estModeSalarie()) {
+      const { total } = await api('/api/equipe/messages/non-lus');
+      const b = $('#nav-mesmsg-badge');
+      if (b) { b.textContent = total; b.classList.toggle('hidden', !total); }
+    } else if (MES_DROITS.equipe) {
+      const { total } = await api('/api/equipe/messages/non-lus');
+      const b = $('#nav-equipe-badge');
+      if (b) { b.textContent = total; b.classList.toggle('hidden', !total); }
+    }
+  } catch { /* migration 21 absente : pas de badge */ }
+}
+
+function eqMigrationAbsente(e) {
+  $('#main').innerHTML = `<div class="page-head"><div><h1>Équipe</h1></div></div>
+    <p class="form-error">${esc(e.message)} — la migration db/21_salaries.sql a-t-elle été exécutée ?</p>`;
+}
+
+/* ---------- Salarié : enregistrer une vente ---------- */
+let CAISSE = { produits: [], clients: [], sel: null, qte: 1, mode: 'especes', client: '' };
+
+async function vueCaisse() {
+  let produits, clients, ventes, totaux;
+  try {
+    [{ produits }, { clients }, { ventes, totaux }] = await Promise.all([
+      api('/api/equipe/produits'), api('/api/equipe/clients'),
+      api(`/api/equipe/ventes?du=${eqJour()}&au=${eqJour()}`),
+    ]);
+  } catch (e) { eqMigrationAbsente(e); return; }
+  CAISSE.produits = produits; CAISSE.clients = clients;
+  if (CAISSE.sel && !produits.some((p) => p.id === CAISSE.sel)) CAISSE.sel = null;
+  const mesVentes = estModeSalarie() ? ventes : ventes.filter((v) => v.vendeur_id === USER.id);
+  const actives = mesVentes.filter((v) => !v.annulee_at);
+  const total = actives.reduce((s, v) => s + Number(v.montant), 0);
+  const especes = actives.filter((v) => v.mode_paiement === 'especes').reduce((s, v) => s + Number(v.montant), 0);
+
+  $('#main').innerHTML = `
+    <div class="page-head"><div><h1>Ventes</h1>
+      <div class="muted" style="font-size:13.5px;margin-top:4px">Choisissez le produit, la quantité et le paiement. Le prix est fixé par le camping.</div></div></div>
+    ${produits.length ? `<div class="eq-produits">${produits.map((p) => {
+      const epuise = p.stock_suivi && p.stock <= 0;
+      const bas = p.stock_suivi && !epuise && p.stock <= p.seuil_alerte;
+      return `<button class="eq-produit${CAISSE.sel === p.id ? ' on' : ''}" ${epuise ? 'disabled' : ''}
+        data-act="caisseChoisir" data-a1="${p.id}">
+        <span class="eq-p-nom">${esc(p.nom)}</span>
+        <span class="eq-p-prix">${eur(p.prix_ttc)}</span>
+        ${p.stock_suivi ? `<span class="eq-p-stock${epuise || bas ? ' bas' : ''}">${epuise ? 'Épuisé' : `${p.stock} en stock`}</span>` : ''}
+      </button>`;
+    }).join('')}</div>` : '<div class="card"><p class="muted">Aucun produit à vendre pour le moment : le camping doit d’abord créer ses produits.</p></div>'}
+    <div id="caisse-form"></div>
+    <div class="card" style="margin-top:18px">
+      <h2>Mes ventes aujourd’hui</h2>
+      <div class="muted" style="margin:-6px 0 10px">${actives.length} vente${actives.length > 1 ? 's' : ''} · ${eur(total)}${especes ? ` · dont ${eur(especes)} en espèces à remettre` : ''}</div>
+      ${eqTableVentes(mesVentes, { vendeur: false })}
+    </div>`;
+  caisseForm();
+}
+
+window.caisseChoisir = (id) => {
+  CAISSE.sel = CAISSE.sel === id ? null : id; CAISSE.qte = 1;
+  document.querySelectorAll('.eq-produit').forEach((b) => b.classList.toggle('on', b.dataset.a1 === CAISSE.sel));
+  caisseForm();
+};
+
+function caisseForm() {
+  const box = $('#caisse-form');
+  if (!box) return;
+  const p = CAISSE.produits.find((x) => x.id === CAISSE.sel);
+  if (!p) { box.innerHTML = ''; return; }
+  const max = p.stock_suivi ? p.stock : 999;
+  CAISSE.qte = Math.min(Math.max(1, CAISSE.qte), Math.max(1, max));
+  box.innerHTML = `
+    <form class="card eq-vente" data-act="caisseValider" data-evt="submit">
+      <div class="eq-vente-tete"><strong>${esc(p.nom)}</strong><span>${eur(p.prix_ttc)} l’unité</span></div>
+      <div class="eq-ligne"><span class="eq-lib">Quantité</span>
+        <div class="eq-qte">
+          <button type="button" class="btn btn-ghost" data-act="caisseQte" data-a1="-1" data-num="1" aria-label="Moins">−</button>
+          <output id="caisse-qte">${CAISSE.qte}</output>
+          <button type="button" class="btn btn-ghost" data-act="caisseQte" data-a1="1" data-num="1" aria-label="Plus">+</button>
+        </div>
+        ${p.stock_suivi ? `<span class="muted">${p.stock} en stock</span>` : ''}
+      </div>
+      <div class="eq-ligne"><span class="eq-lib">Paiement</span>
+        <div class="eq-modes">${Object.entries(EQ_MODES).map(([k, l]) => `
+          <label class="eq-mode"><input type="radio" name="mode" value="${k}" ${CAISSE.mode === k ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div>
+      </div>
+      <div class="eq-ligne"><span class="eq-lib">Acheteur</span>
+        <input name="client" list="caisse-clients" placeholder="Locataire ou nom (facultatif)" autocomplete="off" style="flex:1;min-width:0">
+        <datalist id="caisse-clients">${CAISSE.clients.map((c) => `<option value="${esc(c.nom)}${c.emplacement ? ' — ' + esc(c.emplacement) : ''}">`).join('')}</datalist>
+      </div>
+      <div class="eq-ligne"><span class="eq-lib">Note</span><input name="note" placeholder="Facultatif" style="flex:1;min-width:0"></div>
+      <button class="btn btn-primary btn-block" id="caisse-ok">Enregistrer la vente · <span id="caisse-total">${eur(p.prix_ttc * CAISSE.qte)}</span></button>
+    </form>`;
+}
+
+window.caisseQte = (d) => {
+  const p = CAISSE.produits.find((x) => x.id === CAISSE.sel);
+  if (!p) return;
+  const max = p.stock_suivi ? p.stock : 999;
+  CAISSE.qte = Math.min(Math.max(1, CAISSE.qte + Number(d)), max);
+  $('#caisse-qte').textContent = CAISSE.qte;
+  $('#caisse-total').textContent = eur(p.prix_ttc * CAISSE.qte);
+};
+
+window.caisseValider = async function () {
+  const form = this;
+  const p = CAISSE.produits.find((x) => x.id === CAISSE.sel);
+  if (!p) return;
+  const f = new FormData(form);
+  const saisi = String(f.get('client') || '').trim();
+  // Un locataire choisi dans la liste est rattaché à sa fiche ; sinon, le nom tapé est gardé tel quel.
+  const c = CAISSE.clients.find((x) => `${x.nom}${x.emplacement ? ' — ' + x.emplacement : ''}` === saisi);
+  CAISSE.mode = f.get('mode') || 'especes';
+  const btn = $('#caisse-ok'); if (btn) btn.disabled = true;
+  try {
+    await api('/api/equipe/ventes', { method: 'POST', body: {
+      produit_id: p.id, quantite: CAISSE.qte, mode_paiement: CAISSE.mode,
+      resident_id: c ? c.id : null, client: c ? null : (saisi || null), note: f.get('note') || null,
+    } });
+    toast(`Vente enregistrée : ${CAISSE.qte} × ${p.nom}`);
+    CAISSE.sel = null; CAISSE.qte = 1;
+    route();
+  } catch (e) { toast(e.message, true); if (btn) btn.disabled = false; }
+};
+
+window.annulerVenteEquipe = async (id, libelle) => {
+  if (!await askConfirm(`Annuler la vente « ${libelle} » ? Le stock sera remis. La vente reste visible, barrée, dans l’historique.`,
+    { titre: 'Annuler la vente', ok: 'Annuler la vente', danger: true })) return;
+  try { await api(`/api/equipe/ventes/${id}/annuler`, { method: 'POST' }); toast('Vente annulée'); route(); }
+  catch (e) { toast(e.message, true); }
+};
+
+function eqTableVentes(ventes, { vendeur = true } = {}) {
+  if (!ventes.length) return '<p class="muted">Aucune vente.</p>';
+  return `<div style="overflow-x:auto"><table class="eq-table"><thead><tr><th>Date</th>${vendeur ? '<th>Salarié</th>' : ''}
+    <th>Produit</th><th class="right">Qté</th><th class="right">Montant</th><th>Paiement</th><th>Acheteur</th><th></th></tr></thead><tbody>
+    ${ventes.map((v) => `<tr class="${v.annulee_at ? 'eq-annulee' : ''}">
+      <td>${eqHeure(v.created_at)}</td>${vendeur ? `<td>${esc(v.vendeur_nom)}</td>` : ''}
+      <td>${esc(v.produit_nom)}${v.note ? `<div class="muted" style="font-size:12px">${esc(v.note)}</div>` : ''}</td>
+      <td class="right">${v.quantite}</td><td class="right">${eur(v.montant)}</td>
+      <td>${EQ_MODES[v.mode_paiement] || esc(v.mode_paiement)}</td>
+      <td>${esc(v.resident_nom || v.client || '—')}</td>
+      <td class="right">${v.annulee_at
+        ? `<span class="etiq" title="Annulée par ${esc(v.annulee_par_nom || '')} le ${eqHeure(v.annulee_at)}">annulée</span>`
+        : (v.annulable ? `<button class="btn btn-ghost btn-sm" data-act="annulerVenteEquipe" data-a1="${v.id}" data-a2="${esc(`${v.quantite} × ${v.produit_nom}`)}">Annuler</button>` : '')}</td>
+    </tr>`).join('')}</tbody></table></div>`;
+}
+
+/* ---------- Salarié : messages avec le camping ---------- */
+async function vueMesMessages() {
+  let messages;
+  try { ({ messages } = await api('/api/equipe/messages')); }
+  catch (e) { eqMigrationAbsente(e); return; }
+  $('#main').innerHTML = `
+    <div class="page-head"><div><h1>Messages</h1>
+      <div class="muted" style="font-size:13.5px;margin-top:4px">Vos échanges avec le camping.</div></div></div>
+    <div class="card eq-fil-carte">${eqFil(messages, 'salarie')}${eqSaisie('')}</div>`;
+  eqFinFil();
+  majBadgesEquipe();
+}
+
+function eqFil(messages, moi) {
+  if (!messages.length) return '<div class="eq-fil"><p class="muted" style="text-align:center;margin:auto">Aucun message pour le moment.</p></div>';
+  return `<div class="eq-fil" id="eq-fil">${messages.map((m) => `
+    <div class="eq-bulle ${m.auteur === moi ? 'moi' : 'lui'}">
+      <div>${esc(m.corps).replace(/\n/g, '<br>')}</div>
+      <div class="eq-bulle-meta">${esc(m.auteur_nom || (m.auteur === 'gestion' ? 'Le camping' : 'Salarié'))} · ${eqHeure(m.created_at)}</div>
+    </div>`).join('')}</div>`;
+}
+function eqSaisie(salarieId) {
+  return `<form class="eq-saisie" data-act="envoyerMessageEquipe" data-evt="submit" data-a1="${esc(salarieId)}">
+    <textarea name="corps" rows="2" placeholder="Votre message" required maxlength="4000"></textarea>
+    <button class="btn btn-primary">Envoyer</button></form>`;
+}
+function eqFinFil() { const f = $('#eq-fil'); if (f) f.scrollTop = f.scrollHeight; }
+
+window.envoyerMessageEquipe = async function (salarieId) {
+  const corps = String(new FormData(this).get('corps') || '').trim();
+  if (!corps) return;
+  try {
+    await api('/api/equipe/messages', { method: 'POST', body: { corps, salarie_id: salarieId || undefined } });
+    route();
+  } catch (e) { toast(e.message, true); }
+};
+
+/* ---------- Gestion : ventes de l'équipe ---------- */
+let EQ_F = { periode: 'jour', vendeur: '', produit: '' };
+
+function eqPeriode() {
+  const auj = eqJour();
+  const d = new Date();
+  if (EQ_F.periode === 'jour') return { du: auj, au: auj };
+  if (EQ_F.periode === '7j') { d.setDate(d.getDate() - 6); return { du: eqJour(d), au: auj }; }
+  if (EQ_F.periode === 'mois') return { du: auj.slice(0, 8) + '01', au: auj };
+  return {};
+}
+
+async function vueEquipe() {
+  let ventes, totaux, salaries, produits;
+  const p = eqPeriode();
+  const qs = new URLSearchParams({ ...p, ...(EQ_F.vendeur ? { vendeur_id: EQ_F.vendeur } : {}), ...(EQ_F.produit ? { produit_id: EQ_F.produit } : {}) });
+  try {
+    [{ ventes, totaux }, { salaries }, { produits }] = await Promise.all([
+      api('/api/equipe/ventes?' + qs), api('/api/equipe/salaries'), api('/api/equipe/produits?inclure_inactifs=1'),
+    ]);
+  } catch (e) { eqMigrationAbsente(e); return; }
+  const especes = totaux.par_mode.especes || 0;
+  const vendeurs = Object.values(totaux.par_vendeur).sort((a, b) => b.montant - a.montant);
+  const sel = (nom, val, opts) => `<select data-act="filtrerEquipe" data-evt="change" data-a1="${nom}" data-a2="@value">${opts.map(([v, l]) => `<option value="${esc(v)}" ${val === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
+
+  $('#main').innerHTML = `
+    <div class="page-head"><div><h1>Ventes de l’équipe</h1>
+      <div class="muted" style="font-size:13.5px;margin-top:4px">Cahier de suivi : qui a vendu quoi, quand, combien. Ces ventes ne sont ni facturées ni comptabilisées.</div></div>
+      <div class="toolbar"><button class="btn btn-primary" data-act="allerA" data-a1="#/caisse">Enregistrer une vente</button></div></div>
+    <div class="eq-filtres">
+      ${sel('periode', EQ_F.periode, [['jour', 'Aujourd’hui'], ['7j', '7 derniers jours'], ['mois', 'Ce mois-ci'], ['tout', 'Tout']])}
+      ${sel('vendeur', EQ_F.vendeur, [['', 'Tous les salariés'], [USER.id, 'Moi'], ...salaries.map((s) => [s.id, s.nom])])}
+      ${sel('produit', EQ_F.produit, [['', 'Tous les produits'], ...produits.map((x) => [x.id, x.nom])])}
+    </div>
+    <div class="kpis">
+      <div class="kpi"><div class="v">${eur(totaux.montant)}</div><div class="l">vendu (${totaux.quantite} article${totaux.quantite > 1 ? 's' : ''})</div></div>
+      <div class="kpi"><div class="v">${eur(especes)}</div><div class="l">en espèces, à récupérer</div></div>
+      <div class="kpi"><div class="v">${eur((totaux.par_mode.carte || 0) + (totaux.par_mode.cheque || 0) + (totaux.par_mode.autre || 0))}</div><div class="l">carte, chèque et autre</div></div>
+    </div>
+    ${vendeurs.length ? `<div class="card" style="margin-bottom:16px"><h2>Par salarié</h2>
+      <table class="eq-table"><thead><tr><th>Salarié</th><th class="right">Articles</th><th class="right">Total</th><th class="right">Dont espèces</th></tr></thead><tbody>
+      ${vendeurs.map((v) => `<tr><td>${esc(v.nom)}</td><td class="right">${v.quantite}</td><td class="right">${eur(v.montant)}</td><td class="right">${eur(v.especes)}</td></tr>`).join('')}
+      </tbody></table></div>` : ''}
+    <div class="card"><h2>Détail des ventes</h2>${eqTableVentes(ventes)}</div>`;
+}
+window.filtrerEquipe = (cle, val) => { EQ_F[cle] = val; route(); };
+
+/* ---------- Gestion : stock et produits ---------- */
+async function vueStock() {
+  let produits, mouvements;
+  try {
+    [{ produits }, { mouvements }] = await Promise.all([
+      api('/api/equipe/produits?inclure_inactifs=1'), api('/api/equipe/mouvements'),
+    ]);
+  } catch (e) { eqMigrationAbsente(e); return; }
+  const noms = {}; produits.forEach((p) => { noms[p.id] = p.nom; });
+  const TYPES = { vente: 'Vente', annulation: 'Vente annulée', reappro: 'Réapprovisionnement', inventaire: 'Inventaire' };
+  $('#main').innerHTML = `
+    <div class="page-head"><div><h1>Produits et stock</h1>
+      <div class="muted" style="font-size:13.5px;margin-top:4px">Les prix que vous fixez ici s’imposent aux salariés. Le stock baisse à chaque vente.</div></div>
+      <div class="toolbar"><button class="btn btn-primary" data-act="formProduitEquipe">Nouveau produit</button></div></div>
+    <div class="card"><h2>Produits</h2>
+      ${produits.length ? `<table class="eq-table"><thead><tr><th>Produit</th><th class="right">Prix TTC</th><th class="right">Stock</th><th></th></tr></thead><tbody>
+      ${produits.map((p) => {
+        const bas = p.stock_suivi && p.stock <= p.seuil_alerte;
+        return `<tr class="${p.actif ? '' : 'eq-annulee'}"><td><strong>${esc(p.nom)}</strong>${p.actif ? '' : ' <span class="etiq">désactivé</span>'}</td>
+        <td class="right">${eur(p.prix_ttc)}</td>
+        <td class="right">${p.stock_suivi ? `<span class="${bas ? 'eq-stock-bas' : ''}" title="${bas ? 'Stock au niveau d’alerte ou en dessous' : ''}">${p.stock}</span>` : '<span class="muted">non suivi</span>'}</td>
+        <td class="right"><div class="eq-actions">
+          ${p.stock_suivi ? `<button class="btn btn-ghost btn-sm" data-act="stockEquipe" data-a1="${p.id}" data-a2="reappro">Réapprovisionner</button>
+          <button class="btn btn-ghost btn-sm" data-act="stockEquipe" data-a1="${p.id}" data-a2="inventaire">Inventaire</button>` : ''}
+          <button class="btn btn-ghost btn-sm" data-act="formProduitEquipe" data-a1="${p.id}">Modifier</button></div></td></tr>`;
+      }).join('')}</tbody></table>`
+      : '<p class="muted">Aucun produit. Créez par exemple « Butane 13 kg » (stock suivi) ou « Jeton laverie ».</p>'}
+    </div>
+    <div class="card" style="margin-top:16px"><h2>Derniers mouvements de stock</h2>
+      ${mouvements.length ? `<table class="eq-table"><thead><tr><th>Date</th><th>Produit</th><th>Opération</th><th class="right">Quantité</th><th class="right">Stock après</th><th>Par</th></tr></thead><tbody>
+      ${mouvements.map((m) => `<tr><td>${eqHeure(m.created_at)}</td><td>${esc(noms[m.produit_id] || '—')}</td>
+        <td>${TYPES[m.type] || esc(m.type)}${m.note ? ` <span class="muted">— ${esc(m.note)}</span>` : ''}</td>
+        <td class="right">${m.quantite > 0 ? '+' : ''}${m.quantite}</td><td class="right">${m.stock_apres}</td><td>${esc(m.user_nom || '—')}</td></tr>`).join('')}
+      </tbody></table>` : '<p class="muted">Aucun mouvement.</p>'}
+    </div>`;
+}
+
+window.formProduitEquipe = async (id = null) => {
+  let p = null;
+  if (id) { const { produits } = await api('/api/equipe/produits?inclure_inactifs=1'); p = produits.find((x) => x.id === id) || null; }
+  openDrawer(`
+    <h2>${p ? 'Modifier le produit' : 'Nouveau produit'}</h2>
+    <form id="f-eqprod" class="form-grid" style="margin-top:14px">
+      <label class="full">Nom *<input name="nom" required value="${esc(p?.nom || '')}" placeholder="Butane 13 kg"></label>
+      <label>Prix de vente TTC (€) *<input name="prix_ttc" required inputmode="decimal" value="${p ? String(p.prix_ttc).replace('.', ',') : ''}" placeholder="32,50"></label>
+      <label class="full" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" name="stock_suivi" ${p?.stock_suivi ? 'checked' : ''} style="width:auto"> Suivre le stock de ce produit</label>
+      ${p ? '' : '<label>Stock de départ<input name="stock" type="number" min="0" value="0"></label>'}
+      <label>Alerte quand le stock descend à<input name="seuil_alerte" type="number" min="0" value="${p?.seuil_alerte ?? 2}"></label>
+      ${p ? `<label class="full" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" name="actif" ${p.actif ? 'checked' : ''} style="width:auto"> Proposé à la vente</label>` : ''}
+      <div class="full"><button class="btn btn-primary btn-block">${p ? 'Enregistrer' : 'Créer le produit'}</button></div>
+    </form>`);
+  $('#f-eqprod').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    const body = { nom: f.get('nom'), prix_ttc: f.get('prix_ttc'), stock_suivi: f.get('stock_suivi') === 'on',
+      seuil_alerte: f.get('seuil_alerte') };
+    if (!p) body.stock = f.get('stock');
+    else body.actif = f.get('actif') === 'on';
+    try {
+      if (p) await api('/api/equipe/produits/' + p.id, { method: 'PUT', body });
+      else await api('/api/equipe/produits', { method: 'POST', body });
+      closeDrawer(); toast(p ? 'Produit enregistré' : 'Produit créé'); route();
+    } catch (err) { toast(err.message, true); }
+  });
+};
+
+window.stockEquipe = async (id, type) => {
+  const reappro = type === 'reappro';
+  const v = await askPrompt(reappro ? 'Nombre de bouteilles (ou d’articles) reçues :' : 'Stock compté en réserve (il remplace le stock affiché) :', '',
+    { titre: reappro ? 'Réapprovisionner' : 'Inventaire', ok: 'Valider', placeholder: reappro ? '10' : '0' });
+  if (v === null || v === undefined || String(v).trim() === '') return;
+  const quantite = Number(String(v).trim());
+  if (!Number.isInteger(quantite) || quantite < 0) { toast('Entrez un nombre entier.', true); return; }
+  try {
+    const { produit } = await api(`/api/equipe/produits/${id}/stock`, { method: 'POST', body: { type, quantite } });
+    toast(`Stock de ${produit.nom} : ${produit.stock}`); route();
+  } catch (e) { toast(e.message, true); }
+};
+
+/* ---------- Gestion : messages avec les salariés ---------- */
+let EQ_MSG_SEL = null;
+async function vueEquipeMessages() {
+  let salaries;
+  try { ({ salaries } = await api('/api/equipe/salaries')); }
+  catch (e) { eqMigrationAbsente(e); return; }
+  if (EQ_MSG_SEL && !salaries.some((s) => s.id === EQ_MSG_SEL)) EQ_MSG_SEL = null;
+  if (!EQ_MSG_SEL && salaries.length) EQ_MSG_SEL = (salaries.find((s) => s.non_lus) || salaries[0]).id;
+  const { messages } = EQ_MSG_SEL ? await api('/api/equipe/messages?salarie_id=' + EQ_MSG_SEL) : { messages: [] };
+  $('#main').innerHTML = `
+    <div class="page-head"><div><h1>Messages de l’équipe</h1></div></div>
+    ${salaries.length ? `<div class="card duo eq-duo" style="padding:0;overflow:hidden;display:flex;align-items:stretch">
+      <div class="eq-liste">${salaries.map((s) => `
+        <button class="eq-conv${s.id === EQ_MSG_SEL ? ' on' : ''}" data-act="choisirSalarieMsg" data-a1="${s.id}">
+          <span>${esc(s.nom)}</span>${s.non_lus && s.id !== EQ_MSG_SEL ? `<span class="pill-count">${s.non_lus}</span>` : ''}</button>`).join('')}</div>
+      <div class="eq-fil-carte" style="flex:1;min-width:0">${eqFil(messages, 'gestion')}${eqSaisie(EQ_MSG_SEL)}</div>
+    </div>` : '<div class="card"><p class="muted">Aucun salarié. Invitez-en un depuis l’onglet « Salariés ».</p></div>'}`;
+  eqFinFil();
+  majBadgesEquipe();
+}
+window.choisirSalarieMsg = (id) => { EQ_MSG_SEL = id; route(); };
+
+/* ---------- Gestion : salariés (invitation, retrait) ---------- */
+async function vueSalaries() {
+  let salaries;
+  try { ({ salaries } = await api('/api/equipe/salaries')); }
+  catch (e) { eqMigrationAbsente(e); return; }
+  $('#main').innerHTML = `
+    <div class="page-head"><div><h1>Salariés</h1>
+      <div class="muted" style="font-size:13.5px;margin-top:4px">Un salarié ne voit que les écrans « Ventes » et « Messages » : ni locataires, ni factures, ni comptabilité.</div></div>
+      <div class="toolbar"><button class="btn btn-primary" data-act="formInviterSalarie">Inviter un salarié</button></div></div>
+    <div class="card">${salaries.length ? `<table class="eq-table"><thead><tr><th>Nom</th><th>Identifiant</th><th>État</th><th></th></tr></thead><tbody>
+      ${salaries.map((s) => `<tr><td><strong>${esc(s.nom)}</strong></td><td>${esc(s.email)}</td>
+        <td>${s.en_attente ? '<span class="etiq" title="N’a pas encore choisi son mot de passe">invitation envoyée</span>' : '<span class="etiq vert">actif</span>'}</td>
+        <td class="right"><div class="eq-actions">
+          <button class="btn btn-ghost btn-sm" data-act="choisirSalarieMsgEtAller" data-a1="${s.id}">Écrire</button>
+          <button class="btn btn-ghost btn-sm" data-act="ventesDuSalarie" data-a1="${s.id}">Ventes</button>
+          ${s.en_attente ? `<button class="btn btn-ghost btn-sm" data-act="renvoyerInvitation" data-a1="${s.id}" data-a2="${esc(s.email)}">Renvoyer l’invitation</button>` : ''}
+          <button class="btn btn-ghost btn-sm" data-act="retirerSalarie" data-a1="${s.id}" data-a2="${esc(s.nom)}">Retirer l’accès</button></div></td></tr>`).join('')}
+      </tbody></table>` : '<p class="muted">Aucun salarié pour le moment.</p>'}</div>`;
+}
+window.choisirSalarieMsgEtAller = (id) => { EQ_MSG_SEL = id; location.hash = '#/equipe-messages'; };
+window.ventesDuSalarie = (id) => { EQ_F = { periode: 'mois', vendeur: id, produit: '' }; location.hash = '#/equipe'; };
+
+window.formInviterSalarie = async () => {
+  const { residents } = await api('/api/residents').catch(() => ({ residents: [] }));
+  const actifs = residents.filter((r) => r.actif !== false).sort((a, b) => (a.nom || '').localeCompare(b.nom || '', 'fr'));
+  openDrawer(`
+    <h2>Inviter un salarié</h2>
+    <p class="muted" style="margin-top:4px">Il recevra par e-mail un mot de passe provisoire, à changer à la première connexion. Rien n’est envoyé avant que vous cliquiez sur « Envoyer l’invitation ».</p>
+    <form id="f-invsal" class="form-grid" style="margin-top:14px">
+      <div class="full eq-modes">
+        <label class="eq-mode"><input type="radio" name="qui" value="nouveau" checked><span>Une nouvelle personne</span></label>
+        <label class="eq-mode"><input type="radio" name="qui" value="locataire"><span>Un locataire déjà enregistré</span></label>
+      </div>
+      <div class="full form-grid" id="inv-nouveau" style="margin:0">
+        <label>Prénom<input name="prenom"></label>
+        <label>Nom<input name="nom"></label>
+        <label class="full">E-mail * <span class="muted" style="font-weight:400">(identifiant de connexion)</span><input name="email" type="email"></label>
+      </div>
+      <label class="full hidden" id="inv-locataire">Locataire
+        <select name="resident_id"><option value="">— choisir —</option>${actifs.map((r) => `<option value="${r.id}" ${r.email ? '' : 'disabled'}>${esc(`${r.nom || ''} ${r.prenom || ''}`.trim())}${r.email ? ' — ' + esc(r.email) : ' (pas d’e-mail)'}</option>`).join('')}</select>
+        <span class="muted" style="font-size:12.5px;margin-top:4px">Un locataire sans e-mail ne peut pas être invité : ajoutez d’abord son adresse sur sa fiche.</span>
+      </label>
+      <div class="full"><button class="btn btn-primary btn-block">Envoyer l’invitation</button></div>
+    </form>`);
+  const form = $('#f-invsal');
+  form.querySelectorAll('[name=qui]').forEach((r) => r.addEventListener('change', () => {
+    const loc = form.qui.value === 'locataire';
+    $('#inv-nouveau').classList.toggle('hidden', loc);
+    $('#inv-locataire').classList.toggle('hidden', !loc);
+  }));
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = new FormData(form);
+    const loc = f.get('qui') === 'locataire';
+    const body = loc ? { resident_id: f.get('resident_id') } : { prenom: f.get('prenom'), nom: f.get('nom'), email: f.get('email') };
+    if (loc && !body.resident_id) { toast('Choisissez un locataire.', true); return; }
+    if (!loc && !String(body.email || '').includes('@')) { toast('Adresse e-mail requise : elle sert d’identifiant.', true); return; }
+    try {
+      const r = await api('/api/equipe/salaries', { method: 'POST', body });
+      closeDrawer();
+      toast(r.mot_de_passe_temporaire
+        ? `Invitation envoyée à ${r.utilisateur.email} (mot de passe provisoire : ${r.mot_de_passe_temporaire})`
+        : `Accès salarié ajouté — ${r.utilisateur.email} garde son mot de passe et est prévenu par e-mail`);
+      route();
+    } catch (err) { toast(err.message, true); }
+  });
+};
+
+window.retirerSalarie = async (id, nom) => {
+  if (!await askConfirm(`Retirer l’accès de ${nom} ? Il ne pourra plus se connecter à ce camping. Ses ventes et messages restent dans l’historique.`,
+    { titre: 'Retirer l’accès', ok: 'Retirer', danger: true })) return;
+  try { await api('/api/equipe/salaries/' + id, { method: 'DELETE' }); toast('Accès retiré'); route(); }
+  catch (e) { toast(e.message, true); }
 };

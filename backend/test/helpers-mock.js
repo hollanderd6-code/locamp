@@ -24,6 +24,8 @@ function makeSupabaseMock(store, { version = 1 } = {}) {
       is(k, v) { rows = rows.filter((r) => (v === null ? r[k] == null : r[k] === v)); return api; },
       gte(k, v) { rows = rows.filter((r) => String(r[k]) >= String(v)); return api; },
       lte(k, v) { rows = rows.filter((r) => String(r[k]) <= String(v)); return api; },
+      lt(k, v) { rows = rows.filter((r) => String(r[k]) < String(v)); return api; },
+      limit(n) { rows = rows.slice(0, n); return api; },
       order(k, opts) { const asc = !opts || opts.ascending !== false; rows.sort((a, b) => (a[k] > b[k] ? 1 : a[k] < b[k] ? -1 : 0) * (asc ? 1 : -1)); return api; },
       contains(k, val) { // jsonb contains [{facture_id}]
         const needle = val[0];

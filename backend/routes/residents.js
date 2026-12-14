@@ -31,7 +31,21 @@ function pick(body, fields) {
   // minuscules et sans espaces, sinon « Jean.Dupont@gmail.com » (majuscule
   // mise d'office par le téléphone) ne retrouverait jamais sa fiche.
   if (typeof out.email === 'string') out.email = out.email.trim().toLowerCase() || null;
+  if (typeof out.telephone === 'string') out.telephone = out.telephone.trim() || null;
   return out;
+}
+
+// Un résident doit pouvoir être joint : au moins un e-mail OU un téléphone,
+// sans que l'un des deux soit obligatoire à lui seul. Renvoie le message
+// d'erreur à afficher, ou null si la fiche est valable.
+const MSG_CONTACT = 'Indiquez au moins une adresse e-mail ou un numéro de téléphone.';
+function erreurContact(fiche) {
+  const email = (fiche.email || '').trim();
+  const tel = (fiche.telephone || '').trim();
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return 'Adresse e-mail invalide.';
+  if (tel && (tel.match(/\d/g) || []).length < 6) return 'Numéro de téléphone invalide.';
+  if (!email && !tel) return MSG_CONTACT;
+  return null;
 }
 
 // Recalcule le statut d'un emplacement selon qu'un résident y est rattaché.
@@ -153,6 +167,8 @@ router.post('/', requireRole('admin', 'gestionnaire'), async (req, res) => {
   try {
     const body = pick(req.body || {}, RES_FIELDS);
     if (!body.nom) return res.status(400).json({ error: 'nom requis' });
+    const errC = erreurContact(body);
+    if (errC) return res.status(400).json({ error: errC });
     body.camping_id = req.activeCampingId;
     try { body.compte_comptable = await nextCompteClient(req.activeCampingId); }
     catch (e) { console.error('[residents:compte]', e.message); } // non bloquant (colonne absente, etc.)
@@ -181,6 +197,12 @@ router.put('/:id', requireRole('admin', 'gestionnaire'), async (req, res) => {
     if (!avant) return res.status(404).json({ error: 'Résident introuvable' });
 
     const patch = pick(req.body || {}, RES_FIELDS);
+    // On ne contrôle que si la modification touche au contact : une mise à
+    // jour d'un autre champ ne doit pas bloquer une ancienne fiche incomplète.
+    if ('email' in patch || 'telephone' in patch) {
+      const errC = erreurContact({ ...avant, ...patch });
+      if (errC) return res.status(400).json({ error: errC });
+    }
     const { data, error } = await supabase.from('residents').update(patch)
       .eq('camping_id', req.activeCampingId).eq('id', req.params.id).select().single();
     if (error) throw error;
@@ -315,3 +337,4 @@ router.post('/:id/invitation', requireRole('admin', 'gestionnaire'), async (req,
 });
 
 module.exports = router;
+module.exports.erreurContact = erreurContact;

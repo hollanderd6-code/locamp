@@ -8,7 +8,7 @@ const { auth, campingScope, requirePerm, droitsEffectifs, DROITS, DROITS_ROLE } 
 const router = express.Router();
 router.use(auth, campingScope);
 
-const ROLES = ['admin', 'gestionnaire', 'comptabilite', 'lecture'];
+const ROLES = ['admin', 'gestionnaire', 'comptabilite', 'lecture', 'salarie'];
 
 /* ------------------------- Référentiel des droits ------------------------- */
 
@@ -26,6 +26,7 @@ router.get('/droits', requirePerm('admin'), (req, res) => {
       messagerie: 'Écrire aux résidents',
       compta: 'Exporter la comptabilité',
       admin: 'Administrer les comptes',
+      equipe: 'Gérer les salariés, ventes et stock',
     },
     roles: ROLES,
     droits_par_role: DROITS_ROLE,
@@ -110,6 +111,64 @@ function esc(v) {
   return String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
+// Crée (ou retrouve) le compte et lui donne accès au camping actif, puis
+// envoie les identifiants. Partagé avec routes/equipe.js (salariés).
+// Renvoie { status, json } prêt à répondre.
+async function creerAcces(req, b) {
+  const email = String(b.email || '').trim().toLowerCase();
+  if (!email || !email.includes('@')) return { status: 400, json: { error: 'Adresse e-mail requise : elle sert d\u2019identifiant de connexion.' } };
+  if (!ROLES.includes(b.role)) return { status: 400, json: { error: 'Rôle invalide' } };
+
+  let { data: user } = await supabase.from('utilisateurs')
+    .select('id,email,nom,prenom,doit_changer_mdp').eq('email', email).maybeSingle();
+  const nouveau = !user;
+
+  if (nouveau) {
+    // mot de passe aléatoire non communiqué : remplacé juste après par inviter()
+    const hash = await bcrypt.hash(Math.random().toString(36), 12);
+    const ins = await supabase.from('utilisateurs').insert({
+      email, nom: b.nom || null, prenom: b.prenom || null,
+      hash_mdp: hash, doit_changer_mdp: true, actif: true,
+    }).select('id,email,nom,prenom,doit_changer_mdp').single();
+    if (ins.error) throw ins.error;
+    user = ins.data;
+  } else if (user.doit_changer_mdp) {
+    // jamais connecté : l'administrateur peut encore corriger le nom saisi
+    const identite = {};
+    if (typeof b.prenom === 'string' && b.prenom.trim()) identite.prenom = b.prenom.trim();
+    if (typeof b.nom === 'string' && b.nom.trim()) identite.nom = b.nom.trim();
+    if (Object.keys(identite).length) {
+      await supabase.from('utilisateurs').update(identite).eq('id', user.id);
+      user = { ...user, ...identite };
+    }
+  }
+
+  const { data: existant } = await supabase.from('user_campings')
+    .select('user_id').eq('user_id', user.id).eq('camping_id', req.activeCampingId).maybeSingle();
+  if (existant) return { status: 409, json: { error: 'Ce compte a déjà accès à ce camping' } };
+
+  const perms = {};
+  for (const d of DROITS) if (typeof b.permissions?.[d] === 'boolean') perms[d] = b.permissions[d];
+
+  const { error: linkErr } = await supabase.from('user_campings')
+    .insert({ user_id: user.id, camping_id: req.activeCampingId, role: b.role, permissions: perms });
+  if (linkErr) throw linkErr;
+
+  await writeAudit(req, { action: 'create', entite: 'user_campings', entite_id: user.id,
+    apres: { email, role: b.role, permissions: perms } });
+
+  let motDePasseTemp = null;
+  if (nouveau || user.doit_changer_mdp) motDePasseTemp = await inviter(req, user, b.prenom);
+  else await prevenirNouvelAcces(req, user);
+
+  const { doit_changer_mdp, ...publicUser } = user;
+  return { status: 201, json: {
+    utilisateur: { ...publicUser, role: b.role, permissions: perms },
+    mot_de_passe_temporaire: motDePasseTemp,   // affiché une seule fois si e-mail non configuré
+    compte_existant: !nouveau,
+  } };
+}
+
 // POST /api/admin/utilisateurs  { email, nom, prenom, role, permissions }
 // Crée le compte s'il n'existe pas, puis lui donne accès au camping actif.
 // Un compte qui existe déjà (par exemple après « Retirer » puis réajout)
@@ -117,59 +176,8 @@ function esc(v) {
 // sinon un simple e-mail l'informe de son nouvel accès.
 router.post('/utilisateurs', requirePerm('admin'), async (req, res) => {
   try {
-    const b = req.body || {};
-    const email = String(b.email || '').trim().toLowerCase();
-    if (!email) return res.status(400).json({ error: 'E-mail requis' });
-    if (!ROLES.includes(b.role)) return res.status(400).json({ error: 'Rôle invalide' });
-
-    let { data: user } = await supabase.from('utilisateurs')
-      .select('id,email,nom,prenom,doit_changer_mdp').eq('email', email).maybeSingle();
-    const nouveau = !user;
-
-    if (nouveau) {
-      // mot de passe aléatoire non communiqué : remplacé juste après par inviter()
-      const hash = await bcrypt.hash(Math.random().toString(36), 12);
-      const ins = await supabase.from('utilisateurs').insert({
-        email, nom: b.nom || null, prenom: b.prenom || null,
-        hash_mdp: hash, doit_changer_mdp: true, actif: true,
-      }).select('id,email,nom,prenom,doit_changer_mdp').single();
-      if (ins.error) throw ins.error;
-      user = ins.data;
-    } else if (user.doit_changer_mdp) {
-      // jamais connecté : l'administrateur peut encore corriger le nom saisi
-      const identite = {};
-      if (typeof b.prenom === 'string' && b.prenom.trim()) identite.prenom = b.prenom.trim();
-      if (typeof b.nom === 'string' && b.nom.trim()) identite.nom = b.nom.trim();
-      if (Object.keys(identite).length) {
-        await supabase.from('utilisateurs').update(identite).eq('id', user.id);
-        user = { ...user, ...identite };
-      }
-    }
-
-    const { data: existant } = await supabase.from('user_campings')
-      .select('user_id').eq('user_id', user.id).eq('camping_id', req.activeCampingId).maybeSingle();
-    if (existant) return res.status(409).json({ error: 'Ce compte a déjà accès à ce camping' });
-
-    const perms = {};
-    for (const d of DROITS) if (typeof b.permissions?.[d] === 'boolean') perms[d] = b.permissions[d];
-
-    const { error: linkErr } = await supabase.from('user_campings')
-      .insert({ user_id: user.id, camping_id: req.activeCampingId, role: b.role, permissions: perms });
-    if (linkErr) throw linkErr;
-
-    await writeAudit(req, { action: 'create', entite: 'user_campings', entite_id: user.id,
-      apres: { email, role: b.role, permissions: perms } });
-
-    let motDePasseTemp = null;
-    if (nouveau || user.doit_changer_mdp) motDePasseTemp = await inviter(req, user, b.prenom);
-    else await prevenirNouvelAcces(req, user);
-
-    const { doit_changer_mdp, ...publicUser } = user;
-    res.status(201).json({
-      utilisateur: { ...publicUser, role: b.role, permissions: perms },
-      mot_de_passe_temporaire: motDePasseTemp,   // affiché une seule fois si e-mail non configuré
-      compte_existant: !nouveau,
-    });
+    const out = await creerAcces(req, req.body || {});
+    res.status(out.status).json(out.json);
   } catch (e) { console.error('[admin:user-create]', e.message); res.status(500).json({ error: 'Erreur serveur' }); }
 });
 
@@ -337,3 +345,4 @@ router.get('/journal/export', requirePerm('admin'), async (req, res) => {
 });
 
 module.exports = router;
+module.exports.creerAcces = creerAcces;

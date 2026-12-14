@@ -24,7 +24,10 @@ struct FormulaireResident: View {
     @State private var erreur: String?
 
     private var nouveau: Bool { fiche == nil }
-    private var valide: Bool { !nom.trimmingCharacters(in: .whitespaces).isEmpty }
+    private var aUnContact: Bool {
+        !email.trimmingCharacters(in: .whitespaces).isEmpty || !telephone.trimmingCharacters(in: .whitespaces).isEmpty
+    }
+    private var valide: Bool { !nom.trimmingCharacters(in: .whitespaces).isEmpty && aUnContact }
 
     var body: some View {
         NavigationStack {
@@ -36,12 +39,18 @@ struct FormulaireResident: View {
                     TextField("Prénom", text: $prenom).textContentType(.givenName)
                     TextField("Nom", text: $nom).textContentType(.familyName)
                 }
-                Section("Contact") {
+                Section {
                     TextField("E-mail", text: $email)
                         .textContentType(.emailAddress).keyboardType(.emailAddress)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
                     TextField("Téléphone", text: $telephone).textContentType(.telephoneNumber).keyboardType(.phonePad)
                     TextField("Adresse", text: $adresse, axis: .vertical).textContentType(.fullStreetAddress)
+                } header: {
+                    Text("Contact")
+                } footer: {
+                    // Meme regle que le serveur : l'un ou l'autre suffit.
+                    Text("Renseignez au moins l'un des deux : e-mail ou téléphone.")
+                        .foregroundStyle(aUnContact ? Color.secondary : Color.red)
                 }
                 Section("Emplacement") {
                     Picker("Emplacement", selection: $emplacementId) {
