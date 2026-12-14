@@ -2082,6 +2082,12 @@ window.ficheEmplacement = async (id) => {
 let RES_FILTRE = 'tous';
 let RES_Q = '';
 let RES_CACHE = { residents: [], empNum: {} };
+/* Tri de la liste : colonne et sens (1 croissant, -1 decroissant), garde
+   d'une visite a l'autre sur cet appareil. */
+let RES_TRI = (() => {
+  try { const t = JSON.parse(localStorage.getItem('lc_res_tri') || ''); if (t && t.col) return t; } catch (e) { /* defaut */ }
+  return { col: 'nom', sens: 1 };
+})();
 
 const RES_J = 86400000;
 const resJours = (d) => (d ? Math.floor((new Date(d) - new Date()) / RES_J) : null);
@@ -2149,6 +2155,58 @@ function resVisibles() {
   });
 }
 
+const RES_TRIS = [
+  ['nom', 'Nom'], ['emplacement', 'Emplacement'], ['dossier', 'Dossier'], ['solde', 'Solde'],
+];
+const resCmpTexte = (a, b) => a.localeCompare(b, 'fr', { sensitivity: 'base', numeric: true });
+/* Gravite du dossier : rouge (sans contrat, expire) > bleu (a signer, a
+   renouveler) > ambre (assurance) > complet. */
+const resGravite = (r) => resDossier(r).reduce((m, d) => Math.max(m, { rouge: 3, bleu: 2, ambre: 1 }[d.cls] || 0), 0);
+function resTrier(liste) {
+  const { col, sens } = RES_TRI;
+  const nom = (r) => `${r.nom || ''} ${r.prenom || ''}`.trim();
+  const emp = (r) => (r.emplacement_id && RES_CACHE.empNum[r.emplacement_id] || '').split(' · ')[0];
+  const parNom = (a, b) => resCmpTexte(nom(a), nom(b));
+  return [...liste].sort((a, b) => {
+    let d = 0;
+    if (col === 'emplacement') {
+      const ea = emp(a), eb = emp(b);
+      // Sans emplacement : toujours en fin de liste, quel que soit le sens.
+      if (!ea || !eb) return (!ea) - (!eb) || parNom(a, b);
+      d = resCmpTexte(ea, eb);
+    } else if (col === 'dossier') d = resGravite(b) - resGravite(a);
+    else if (col === 'solde') d = Number(b.solde || 0) - Number(a.solde || 0);
+    else d = parNom(a, b);
+    return d * sens || parNom(a, b);
+  });
+}
+
+function resEnteteTri(col, libelle, cls = '') {
+  const actif = RES_TRI.col === col;
+  const fleche = actif ? (RES_TRI.sens === 1 ? '\u25B2' : '\u25BC') : '';
+  return `<th class="${cls}" aria-sort="${actif ? (RES_TRI.sens === 1 ? 'ascending' : 'descending') : 'none'}">
+    <button type="button" class="th-tri${actif ? ' actif' : ''}" data-act="trierResidents" data-a1="${col}"
+      title="Trier par ${esc(libelle.toLowerCase())}">${esc(libelle)}<span class="th-fleche" aria-hidden="true">${fleche}</span></button></th>`;
+}
+
+window.trierResidents = (col, sens) => {
+  // Clic sur la colonne deja triee : on inverse le sens.
+  if (sens) RES_TRI = { col, sens: Number(sens) };
+  else RES_TRI = { col, sens: RES_TRI.col === col ? -RES_TRI.sens : 1 };
+  try { localStorage.setItem('lc_res_tri', JSON.stringify(RES_TRI)); } catch (e) { /* stockage plein */ }
+  const tete = $('#res-tete');
+  if (tete) tete.innerHTML = resEntetes();
+  const sel = $('#res-tri');
+  if (sel) sel.value = `${RES_TRI.col}:${RES_TRI.sens}`;
+  majListeResidents();
+};
+window.trierResidentsMenu = (v) => { const [c, s2] = String(v).split(':'); trierResidents(c, s2); };
+
+function resEntetes() {
+  return resEnteteTri('nom', 'Résident') + resEnteteTri('emplacement', 'Emplacement')
+    + resEnteteTri('dossier', 'Dossier') + resEnteteTri('solde', 'Solde', 'right');
+}
+
 function resLigne(r) {
   const emp = r.emplacement_id ? RES_CACHE.empNum[r.emplacement_id] : null;
   const du = resDu(r);
@@ -2173,7 +2231,7 @@ function resLigne(r) {
 function majListeResidents() {
   const body = $('#res-body');
   if (!body) return;
-  const v = resVisibles();
+  const v = resTrier(resVisibles());
   body.innerHTML = v.length ? v.map(resLigne).join('')
     : `<tr><td colspan="4" class="muted" style="padding:18px">Aucun résident ne correspond${RES_FILTRE === 'tous' && !RES_Q ? '. Créer le premier avec « Nouveau résident ».' : '.'}</td></tr>`;
   const c = $('#res-compte');
@@ -2227,14 +2285,21 @@ async function vueResidents() {
           ${RES_FILTRES.map(([k, l]) => `<button role="tab" aria-selected="${k === RES_FILTRE}" class="${k === RES_FILTRE ? 'actif' : ''}"
             data-act="filtrerResidents" data-a1="${k}">${l} <span>${compte(k)}</span></button>`).join('')}
         </div>
+        <select id="res-tri" class="res-tri-mobile" data-act="trierResidentsMenu" data-evt="change" data-a1="@value" aria-label="Trier la liste">
+          ${RES_TRIS.map(([k, l]) => [1, -1].map((sn) => {
+            const v = `${k}:${sn}`;
+            const sensLib = k === 'nom' || k === 'emplacement' ? (sn === 1 ? 'A → Z' : 'Z → A')
+              : k === 'dossier' ? (sn === 1 ? 'à compléter d\u2019abord' : 'complets d\u2019abord')
+              : (sn === 1 ? 'dû le plus élevé' : 'avance la plus élevée');
+            return `<option value="${v}"${v === `${RES_TRI.col}:${RES_TRI.sens}` ? ' selected' : ''}>Trier : ${l} (${sensLib})</option>`;
+          }).join('')).join('')}
+        </select>
         <span id="res-compte" class="muted" style="margin-left:auto;font-size:12.5px"></span>
       </div>
 
       <div class="card" style="padding:0;overflow:hidden">
         <table class="table-res">
-          <thead><tr>
-            <th>Résident</th><th>Emplacement</th><th>Dossier</th><th class="right">Solde</th>
-          </tr></thead>
+          <thead><tr id="res-tete">${resEntetes()}</tr></thead>
           <tbody id="res-body"></tbody>
         </table>
       </div>`;
