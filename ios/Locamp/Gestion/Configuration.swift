@@ -8,7 +8,25 @@ enum Configuration {
 
     /// Onglets natifs : les huit entrees du menu web s'y repartissent,
     /// les quatre moins frequentes vivent sous « Plus ».
-    static let onglets: [OngletApp] = [
+    /// Onglets du compte connecte : un salarie n'a que Ventes et Messages
+    /// (le serveur lui ferme tout le reste).
+    @MainActor static var onglets: [OngletApp] { Pont.partage.estSalarie ? ongletsSalarie : ongletsGestion }
+    @MainActor static var ecransPlus: [EcranPlus] {
+        if Pont.partage.estSalarie { return [] }
+        return ecransGestion + (Pont.partage.gereEquipe ? [equipe] : [])
+    }
+
+    /// Salarie : deux ecrans du site (backend/public/app.js, vueCaisse et vueMesMessages).
+    static let ongletsSalarie: [OngletApp] = [
+        OngletApp(id: "caisse", titre: "Ventes", symbole: "cart", groupes: ["caisse"]),
+        OngletApp(id: "mes-messages", titre: "Messages", symbole: "bubble.left.and.bubble.right",
+                  groupes: ["mes-messages"], badge: \.mesMessagesN),
+    ]
+
+    /// Gestion : ventes, stock, messages et salaries (ecrans du site, sous-onglets).
+    static let equipe = EcranPlus(id: "equipe", titre: "Équipe", symbole: "person.3", badge: \.equipeN)
+
+    static let ongletsGestion: [OngletApp] = [
         // Les quatre onglets sont natifs (Commun/Natif). La modification du
         // plan de la carte reste sur le site.
         OngletApp(id: "accueil", titre: "Accueil", symbole: "square.grid.2x2", groupes: ["dashboard"],
@@ -21,7 +39,7 @@ enum Configuration {
                   natif: .facturationGestion),
     ]
 
-    static let ecransPlus: [EcranPlus] = [
+    static let ecransGestion: [EcranPlus] = [
         EcranPlus(id: "messagerie", titre: "Messagerie", symbole: "bubble.left.and.bubble.right", badge: \.messagerie,
                    natif: .messagerieGestion),
         EcranPlus(id: "compteurs", titre: "Compteurs", symbole: "gauge.with.dots.needle.33percent",
@@ -43,6 +61,9 @@ enum Configuration {
     /// Ecran a ouvrir quand on touche une notification push.
     static func ecran(pourNotification type: String?, entite: String?) -> String? {
         if type == "nouveau_message" { return "messagerie" }
+        if type == "message_equipe" { return "mes-messages" }
+        if type == "message_salarie" { return "equipe-messages" }
+        if type == "stock_bas" { return "stock" }
         if type == "relance" || type == "paiement_recu" { return "impayes" }
         if entite == "facture" { return "factures" }
         return nil

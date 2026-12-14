@@ -15,6 +15,9 @@ object Configuration {
     const val FICHIERS_PONT = "natif-portail"
 
     /** Les quatre rubriques du portail, en onglets. */
+    /** Avant toute connexion. */
+    const val ongletInitial = "solde"
+
     val onglets = listOf(
         Onglet("solde", "Accueil", Icons.Outlined.Home, Icons.Filled.Home, listOf("solde")),
         Onglet("factures", "Factures", Icons.Outlined.Description, Icons.Filled.Description, listOf("factures")),

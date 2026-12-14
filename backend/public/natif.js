@@ -44,6 +44,7 @@
   const TITRES = {
     dashboard: 'Accueil', carte: 'Carte', residents: 'Résidents', factures: 'Facturation',
     messagerie: 'Messagerie', compteurs: 'Compteurs', compta: 'Comptabilité', parametres: 'Réglages',
+    equipe: 'Équipe', caisse: 'Ventes', 'mes-messages': 'Messages',
   };
 
   /* ---------- Icone SF Symbol devinee d'apres le libelle ----------
@@ -149,6 +150,8 @@
         factures: badge('nav-imp-badge'),
         messagerie: badge('nav-msg-badge'),
         notifications: badge('notif-badge'),
+        equipe: badge('nav-equipe-badge'),
+        mesMessages: badge('nav-mesmsg-badge'),
       },
       contexte: {
         campings,
@@ -156,7 +159,13 @@
         nomCamping: (campings.find((c) => c.id === (typeof ACTIVE_CAMPING !== 'undefined' ? ACTIVE_CAMPING : null)) || {}).nom || null,
         exercices: opts(exSel).map((o) => ({ id: o.value, nom: texte(o) })),
         exerciceActif: exSel ? exSel.value : null,
-        utilisateur: { nom, email: user ? user.email || '' : '', admin: !!((typeof MON_ROLE !== 'undefined' && MON_ROLE === 'admin') || (typeof MES_DROITS !== 'undefined' && MES_DROITS.admin)) },
+        utilisateur: {
+          nom, email: user ? user.email || '' : '',
+          admin: !!((typeof MON_ROLE !== 'undefined' && MON_ROLE === 'admin') || (typeof MES_DROITS !== 'undefined' && MES_DROITS.admin)),
+          // Les onglets de l'app suivent le rôle : un salarié n'a que Ventes et Messages.
+          role: (typeof MON_ROLE !== 'undefined' && MON_ROLE) || null,
+          equipe: !!(typeof MES_DROITS !== 'undefined' && MES_DROITS.equipe),
+        },
       },
     };
   }

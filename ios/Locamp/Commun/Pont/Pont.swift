@@ -23,8 +23,12 @@ final class Pont: NSObject {
     private(set) var etat: EtatWeb?
     private(set) var superposition = false
 
+    /// Role du compte sur le camping actif, publie par le site.
+    var estSalarie: Bool { etat?.contexte.utilisateur.role == "salarie" }
+    var gereEquipe: Bool { etat?.contexte.utilisateur.equipe == true }
+
     // MARK: Etat de l'interface native
-    var onglet: OngletApp = .premier
+    var onglet: OngletApp = Configuration.ongletsGestion[0]
     var cheminPlus: [EcranPlus] = []
     var dialogue: DialogueWeb?
     var toast: ToastWeb?
