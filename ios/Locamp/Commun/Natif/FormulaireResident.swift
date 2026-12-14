@@ -65,8 +65,8 @@ struct FormulaireResident: View {
                 if nouveau {
                     Section {
                     } footer: {
-                        Text(email.isEmpty ? "Avec un e-mail, le résident reçoit une invitation à son espace locataire (factures, documents, messages)."
-                                           : "Une invitation à l'espace locataire part à cette adresse dès la création.")
+                        Text(email.isEmpty ? "Avec un e-mail, vous pourrez inviter le résident à son espace locataire (factures, documents, messages)."
+                                           : "Aucun e-mail n'est envoyé à la création : invitez le résident depuis sa fiche sur le site, quand vous le souhaitez.")
                     }
                 } else {
                     Section {

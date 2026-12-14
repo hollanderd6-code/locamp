@@ -16,6 +16,14 @@ const RES_FIELDS = ['emplacement_id', 'civilite', 'nom', 'prenom', 'date_naissan
   // Attestation d'assurance (echeances / rappels automatiques).
   'assurance_expire_le', 'assurance_ref'];
 
+// Le condensat du mot de passe du portail ne quitte jamais le serveur :
+// l'écran de gestion n'a besoin que de savoir si l'espace est activé.
+function sansSecret(r) {
+  if (!r) return r;
+  const { mot_de_passe_hash, ...reste } = r;
+  return { ...reste, portail_active: !!mot_de_passe_hash };
+}
+
 function pick(body, fields) {
   const out = {};
   for (const f of fields) if (body[f] !== undefined) out[f] = body[f];
@@ -121,7 +129,7 @@ router.get('/:id', async (req, res) => {
       .eq('camping_id', req.activeCampingId).eq('resident_id', resident.id)
       .order('created_at', { ascending: false });
 
-    res.json({ resident, emplacement, documents: documents || [] });
+    res.json({ resident: sansSecret(resident), emplacement, documents: documents || [] });
   } catch (e) {
     console.error('[residents:get]', e.message);
     res.status(500).json({ error: 'Erreur serveur' });
@@ -153,19 +161,11 @@ router.post('/', requireRole('admin', 'gestionnaire'), async (req, res) => {
     if (error) throw error;
 
     await reconcileStatut(req.activeCampingId, data.emplacement_id);
-    await writeAudit(req, { action: 'create', entite: 'residents', entite_id: data.id, apres: data });
+    await writeAudit(req, { action: 'create', entite: 'residents', entite_id: data.id, apres: sansSecret(data) });
 
-    // Invitation à activer l'espace locataire (le clic sur le lien vaut vérification
-    // de l'adresse e-mail). Best-effort : n'empêche jamais la création du résident.
-    let invitation = null;
-    if (data.email) {
-      try {
-        const out = await envoyerActivation(data.id);
-        invitation = out.ok ? { envoyee_a: out.envoye_a } : null;
-      } catch (e) { console.error('[residents:invitation]', e.message); }
-    }
-
-    res.status(201).json({ resident: data, invitation });
+    // Pas d'invitation automatique au portail : le camping l'envoie quand il
+    // le décide (bouton de la fiche, ou invitation groupée de la liste).
+    res.status(201).json({ resident: sansSecret(data) });
   } catch (e) {
     console.error('[residents:create]', e.message);
     res.status(500).json({ error: 'Erreur serveur' });
@@ -192,8 +192,8 @@ router.put('/:id', requireRole('admin', 'gestionnaire'), async (req, res) => {
       await reconcileStatut(req.activeCampingId, data.emplacement_id);
     }
 
-    await writeAudit(req, { action: 'update', entite: 'residents', entite_id: data.id, avant, apres: data });
-    res.json({ resident: data });
+    await writeAudit(req, { action: 'update', entite: 'residents', entite_id: data.id, avant: sansSecret(avant), apres: sansSecret(data) });
+    res.json({ resident: sansSecret(data) });
   } catch (e) {
     console.error('[residents:update]', e.message);
     res.status(500).json({ error: 'Erreur serveur' });
@@ -244,6 +244,50 @@ router.get('/:id/releve.pdf', async (req, res) => {
     res.setHeader('Content-Disposition', `inline; filename="releve_${d.annee}.pdf"`);
     res.send(pdf);
   } catch (e) { console.error('[residents:releve-pdf]', e.message); res.status(500).json({ error: 'Erreur serveur' }); }
+});
+
+// POST /api/residents/invitations[?apercu=1]  -> invitation groupée au portail
+// Tous les résidents ACTIFS du camping actif, avec une adresse e-mail, dont
+// l'espace n'est pas encore activé. Une adresse portée par plusieurs fiches
+// ne reçoit qu'un e-mail (le mot de passe vaudra pour toutes ses fiches).
+// ?apercu=1 compte sans rien envoyer, pour la confirmation à l'écran.
+router.post('/invitations', requireRole('admin', 'gestionnaire'), async (req, res) => {
+  try {
+    const { data, error } = await supabase.from('residents')
+      .select('id,email,mot_de_passe_hash')
+      .eq('camping_id', req.activeCampingId).eq('actif', true);
+    if (error) throw error;
+    const actifs = data || [];
+    const valide = (e) => typeof e === 'string' && e.includes('@');
+    const sansEmail = actifs.filter((r) => !valide(r.email)).length;
+    const dejaActives = actifs.filter((r) => valide(r.email) && r.mot_de_passe_hash).length;
+    const vus = new Set();
+    const aInviter = [];
+    for (const r of actifs) {
+      if (!valide(r.email) || r.mot_de_passe_hash) continue;
+      const e = r.email.trim().toLowerCase();
+      if (vus.has(e)) continue;
+      vus.add(e); aInviter.push(r);
+    }
+
+    if (req.query.apercu === '1') {
+      return res.json({ a_inviter: aInviter.length, sans_email: sansEmail, deja_actives: dejaActives });
+    }
+
+    let envoyees = 0, simulees = 0;
+    const erreurs = [];
+    for (const r of aInviter) {
+      try {
+        const out = await envoyerActivation(r.id);
+        if (out.error) erreurs.push({ resident_id: r.id, erreur: out.error });
+        else if (out.simule) simulees++;
+        else envoyees++;
+      } catch (e) { erreurs.push({ resident_id: r.id, erreur: e.message }); }
+    }
+    await writeAudit(req, { action: 'email', entite: 'residents', entite_id: null,
+      apres: { invitation_groupee: { envoyees, simulees, erreurs: erreurs.length } } });
+    res.json({ envoyees, simulees, erreurs, sans_email: sansEmail, deja_actives: dejaActives });
+  } catch (e) { console.error('[residents:invitations]', e.message); res.status(500).json({ error: 'Erreur serveur' }); }
 });
 
 // POST /api/residents/:id/invitation  -> (re)envoie l'invitation d'activation

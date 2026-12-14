@@ -2120,7 +2120,10 @@ async function vueResidents() {
 
   $('#main').innerHTML = `
       <div class="page-head"><div><h1>Résidents</h1><div class="muted">${resume}</div></div>
-        <button class="btn btn-primary" data-act="formResident">Nouveau résident</button></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn btn-ghost" data-act="inviterResidents" title="Envoyer l\u2019invitation à l\u2019espace locataire à tous les résidents qui ne l\u2019ont pas encore activé">Inviter au portail</button>
+          <button class="btn btn-primary" data-act="formResident">Nouveau résident</button>
+        </div></div>
 
       <div class="liste-outils">
         <input class="search" id="res-search" data-act="chercherResidents" data-evt="input" data-a1="@value"
@@ -2228,6 +2231,11 @@ async function vueFicheClient(id) {
         <button class="btn btn-ghost" data-act="messageRapide" data-a1="${id}">Message</button>
         <button class="btn btn-ghost" data-act="formResident" data-a1="${id}">Modifier</button>
         <button class="btn btn-ghost" data-act="nouveauContrat" data-a1="${id}">Nouveau contrat</button>
+        ${r.email && r.actif !== false
+          ? (r.portail_active
+            ? '<span class="etiq vert" title="Le résident a choisi son mot de passe">espace locataire activé</span>'
+            : `<button class="btn btn-ghost" data-act="inviterResident" data-a1="${id}" data-a2="${esc(r.email)}" title="Envoie un e-mail avec un bouton pour activer son espace locataire">Inviter au portail</button>`)
+          : ''}
       </div>
     </div>
 
@@ -4539,6 +4547,41 @@ window.chargerRgpd = async () => {
 };
 
 window.registreRgpd = () => telechargerExport('/api/rgpd/registre.pdf', 'registre_traitements_rgpd.pdf');
+
+/* ---------- Invitation à l'espace locataire ----------
+   Jamais automatique : le camping décide quand inviter. */
+window.inviterResident = async (id, email) => {
+  if (!await askConfirm(`Envoyer à ${email} un e-mail avec un bouton pour activer son espace locataire ?\n\nLe lien est valable 7 jours ; vous pourrez le renvoyer ensuite.`,
+    { titre: 'Inviter au portail', ok: 'Envoyer l\u2019invitation' })) return;
+  try {
+    const r = await api(`/api/residents/${id}/invitation`, { method: 'POST' });
+    toast(r.message || 'Invitation envoyée', !!(r.message && /non configuré/.test(r.message)));
+  } catch (e) { toast(e.message, true); }
+};
+
+window.inviterResidents = async () => {
+  try {
+    const a = await api('/api/residents/invitations?apercu=1', { method: 'POST' });
+    if (!a.a_inviter) {
+      toast(a.deja_actives
+        ? 'Tous les résidents avec une adresse e-mail ont déjà activé leur espace.'
+        : 'Aucun résident actif avec une adresse e-mail à inviter.');
+      return;
+    }
+    const details = [
+      a.deja_actives ? `${a.deja_actives} ont déjà activé leur espace et ne recevront rien.` : '',
+      a.sans_email ? `${a.sans_email} n\u2019ont pas d\u2019adresse e-mail : complétez leur fiche pour les inviter.` : '',
+    ].filter(Boolean).join('\n');
+    const n = a.a_inviter;
+    if (!await askConfirm(`Envoyer l\u2019invitation à l\u2019espace locataire à ${n} adresse${n > 1 ? 's' : ''} ?`
+      + (details ? `\n\n${details}` : ''), { titre: 'Inviter au portail', ok: `Envoyer ${n} invitation${n > 1 ? 's' : ''}` })) return;
+    toast('Envoi en cours…');
+    const r = await api('/api/residents/invitations', { method: 'POST' });
+    if (r.simulees && !r.envoyees) { toast('Service e-mail non configuré (Brevo) — aucune invitation envoyée.', true); return; }
+    toast(`${r.envoyees} invitation${r.envoyees > 1 ? 's' : ''} envoyée${r.envoyees > 1 ? 's' : ''}`
+      + (r.erreurs?.length ? ` · ${r.erreurs.length} en échec` : ''), !!r.erreurs?.length);
+  } catch (e) { toast(e.message, true); }
+};
 
 window.exportDonneesResident = (id, nom) => {
   telechargerExport(`/api/rgpd/resident/${id}/export`, `donnees_${(nom || 'resident').replace(/[^a-zA-Z0-9]/g, '_')}.json`);
