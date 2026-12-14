@@ -1283,8 +1283,15 @@ function dessinerElement(el, edit) {
   }
 
   if (def.forme === 'texte') {
+    /* Le texte lui-même ne capte pas les clics (pointer-events:none, pour ne
+       pas gêner la sélection du texte des étiquettes) : sans cette surface
+       invisible, un texte posé sur le plan ne pouvait plus être sélectionné,
+       déplacé ni supprimé. */
+    const txt = lib || 'Texte';
+    const lw = txt.length * 9 + 20;
     return `<g class="${cls}" data-id="${v.id}" data-kind="elem" transform="translate(${v.x},${v.y})">
-      <text class="celem-libre">${esc(lib || 'Texte')}</text>
+      <rect class="celem-hit" x="${-lw / 2}" y="-13" width="${lw}" height="26" rx="6" fill="transparent"></rect>
+      <text class="celem-libre">${esc(txt)}</text>
     </g>`;
   }
 
@@ -1354,7 +1361,13 @@ function renderCarte() {
   const placed = [], unplaced = [];
   st.emplacements.forEach((e) => (carteCoords(e) ? placed : unplaced).push(e));
 
-  const decor = st.elements.map((el) => dessinerElement(el, edit)).join('');
+  // Ordre de dessin : surfaces, tracés, bâtiments, arbres, puis textes, pour
+  // qu'un texte posé sur une zone reste visible ET cliquable.
+  const COUCHE = { zone: 0, ligne: 1, bati: 2, arbre: 3, texte: 4 };
+  const couche = (el) => COUCHE[(ELEM_DEFS[el.type] || {}).forme] ?? 2;
+  const decor = st.elements.map((el, i) => [el, i])
+    .sort((a, b) => couche(a[0]) - couche(b[0]) || a[1] - b[1])
+    .map(([el]) => dessinerElement(el, edit)).join('');
   const alleeLibelles = st.elements.map((el) => dessinerLibelleAllee(el)).join('');
   const pos = placed.map((e) => {
     const c = carteCoords(e);
