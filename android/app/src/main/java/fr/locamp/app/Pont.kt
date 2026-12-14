@@ -58,8 +58,12 @@ object Pont {
     var etat by mutableStateOf<EtatWeb?>(null); private set
     var superposition by mutableStateOf(false); private set
 
+    /** Role du compte sur le camping actif, publie par le site. */
+    val estSalarie: Boolean get() = etat?.contexte?.utilisateur?.role == "salarie"
+    val gereEquipe: Boolean get() = etat?.contexte?.utilisateur?.equipe == true
+
     // ---- Etat de l'interface native ----
-    var onglet by mutableStateOf(Configuration.onglets.first().id)
+    var onglet by mutableStateOf(Configuration.ongletInitial)
     var ecranPlus by mutableStateOf<String?>(null)
     var dialogue by mutableStateOf<DialogueWeb?>(null)
     var toast by mutableStateOf<Toast?>(null)

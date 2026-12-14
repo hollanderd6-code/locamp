@@ -59,12 +59,11 @@ struct OngletsView: View {
                 }
                 .badge(o.badge.map { b?[keyPath: $0] ?? 0 } ?? 0)
             }
-            if !Configuration.ecransPlus.isEmpty {
-                Tab(OngletApp.plus.titre, systemImage: OngletApp.plus.symbole, value: OngletApp.plus) {
-                    PlusView()
-                }
-                .badge(Configuration.ecransPlus.compactMap(\.badge).reduce(0) { $0 + (b?[keyPath: $1] ?? 0) })
+            // Toujours present : il porte aussi le compte (deconnexion, mot de passe).
+            Tab(OngletApp.plus.titre, systemImage: OngletApp.plus.symbole, value: OngletApp.plus) {
+                PlusView()
             }
+            .badge(Configuration.ecransPlus.compactMap(\.badge).reduce(0) { $0 + (b?[keyPath: $1] ?? 0) })
         }
         .tabViewStyle(.sidebarAdaptable)
         .onChange(of: pont.onglet) { _, o in
@@ -86,14 +85,14 @@ struct PlusView: View {
 
         NavigationStack(path: $pont.cheminPlus) {
             List {
-                Section {
+                if !Configuration.ecransPlus.isEmpty { Section {
                     ForEach(Configuration.ecransPlus) { e in
                         NavigationLink(value: e) {
                             Label(e.titre, systemImage: e.symbole)
                         }
                         .badge(e.badge.map { etat?.badges[keyPath: $0] ?? 0 } ?? 0)
                     }
-                }
+                } }
 
                 if let ctx {
                     Section("Espace") {
@@ -105,7 +104,7 @@ struct PlusView: View {
                                 ForEach(ctx.campings) { Text($0.nom).tag($0.id) }
                             } label: { Label("Camping", systemImage: "tent") }
                         }
-                        if !ctx.exercices.isEmpty {
+                        if !ctx.exercices.isEmpty && !pont.estSalarie {
                             Picker(selection: Binding(
                                 get: { ctx.exerciceActif ?? "" },
                                 set: { pont.changerExercice($0) })
@@ -113,7 +112,7 @@ struct PlusView: View {
                                 ForEach(ctx.exercices) { Text($0.nom).tag($0.id) }
                             } label: { Label("Exercice", systemImage: "calendar") }
                         }
-                        if Configuration.espacesCamping {
+                        if Configuration.espacesCamping && !pont.estSalarie {
                             Button("Nouvel espace camping…", systemImage: "plus") { pont.changerCamping("__new__") }
                         }
                     }
@@ -138,7 +137,7 @@ struct PlusView: View {
                     } header: {
                         Text(ctx.utilisateur.nom.isEmpty ? "Compte" : ctx.utilisateur.nom)
                     } footer: {
-                        Text(ctx.utilisateur.admin ? "Administrateur" : "Gestionnaire")
+                        Text(ctx.utilisateur.libelleRole)
                     }
                 }
             }

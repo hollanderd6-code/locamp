@@ -39,6 +39,12 @@ struct EtatWeb: Decodable, Equatable {
         var factures: Int
         var messagerie: Int
         var notifications: Int
+        /// Messages des salariés (gestion) et du camping (salarié). Absents
+        /// d'un site plus ancien : facultatifs.
+        var equipe: Int?
+        var mesMessages: Int?
+        var equipeN: Int { equipe ?? 0 }
+        var mesMessagesN: Int { mesMessages ?? 0 }
     }
 
     struct Contexte: Decodable, Equatable {
@@ -59,6 +65,19 @@ struct EtatWeb: Decodable, Equatable {
         var nom: String
         var email: String
         var admin: Bool
+        /// Rôle sur le camping actif (« salarie » : écrans Ventes et Messages seulement).
+        var role: String?
+        /// Droit de gérer les salariés, les ventes et le stock.
+        var equipe: Bool?
+
+        var libelleRole: String {
+            switch role {
+            case "salarie": "Salarié"
+            case "comptabilite": "Comptabilité"
+            case "lecture": "Lecture seule"
+            default: admin ? "Administrateur" : "Gestionnaire"
+            }
+        }
 
         var initiales: String {
             nom.split(whereSeparator: { $0 == " " || $0 == "." })
@@ -113,10 +132,10 @@ struct OngletApp: Hashable, Identifiable {
     /// L'onglet « Plus », qui regroupe les ecrans moins frequents.
     static let plus = OngletApp(id: "plus", titre: "Plus", symbole: "ellipsis", groupes: [])
 
-    static var premier: OngletApp { Configuration.onglets[0] }
+    @MainActor static var premier: OngletApp { Configuration.onglets[0] }
 
     /// Ou range-t-on un groupe web ?
-    static func pour(groupe: String) -> (OngletApp, EcranPlus?) {
+    @MainActor static func pour(groupe: String) -> (OngletApp, EcranPlus?) {
         if let o = Configuration.onglets.first(where: { $0.groupes.contains(groupe) }) { return (o, nil) }
         if let e = Configuration.ecransPlus.first(where: { $0.id == groupe }) { return (.plus, e) }
         return (premier, nil)

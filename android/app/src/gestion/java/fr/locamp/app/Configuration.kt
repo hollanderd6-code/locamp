@@ -9,6 +9,10 @@ import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.ShoppingCart
+import androidx.compose.material.icons.outlined.ShoppingCart
+import androidx.compose.material.icons.automirrored.outlined.Chat
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Map
@@ -19,8 +23,30 @@ object Configuration {
     /** Fichiers du pont embarques (assets, copies depuis backend/public). */
     const val FICHIERS_PONT = "natif"
 
+    /** Onglets du compte connecte : un salarie n'a que Ventes et Messages
+     *  (le serveur lui ferme tout le reste). */
+    val onglets: List<Onglet> get() = if (Pont.estSalarie) ongletsSalarie else ongletsGestion
+    val ecransPlus: List<EcranPlus>
+        get() = when {
+            Pont.estSalarie -> emptyList()
+            Pont.gereEquipe -> ecransGestion + equipe
+            else -> ecransGestion
+        }
+    /** Avant toute connexion (pas encore de role connu). */
+    const val ongletInitial = "accueil"
+
+    /** Salarie : deux ecrans du site (vueCaisse et vueMesMessages de app.js). */
+    private val ongletsSalarie = listOf(
+        Onglet("caisse", "Ventes", Icons.Outlined.ShoppingCart, Icons.Filled.ShoppingCart, listOf("caisse")),
+        Onglet("mes-messages", "Messages", Icons.AutoMirrored.Outlined.Chat, Icons.AutoMirrored.Filled.Chat,
+            listOf("mes-messages"), badge = { it.mesMessages }),
+    )
+
+    /** Gestion : ventes, stock, messages et salaries (ecrans du site, sous-onglets). */
+    private val equipe = EcranPlus("equipe", "Équipe", Icons.Filled.Groups, badge = { it.equipe })
+
     /** Les huit entrees du menu web : quatre onglets, les autres sous « Plus ». */
-    val onglets = listOf(
+    private val ongletsGestion = listOf(
         Onglet("accueil", "Accueil", Icons.Outlined.Dashboard, Icons.Filled.Dashboard, listOf("dashboard")),
         Onglet("carte", "Carte", Icons.Outlined.Map, Icons.Filled.Map, listOf("carte")),
         Onglet("residents", "Résidents", Icons.Outlined.People, Icons.Filled.People, listOf("residents")),
@@ -28,7 +54,7 @@ object Configuration {
             badge = { it.factures }),
     )
 
-    val ecransPlus = listOf(
+    private val ecransGestion = listOf(
         EcranPlus("messagerie", "Messagerie", Icons.AutoMirrored.Filled.Chat, badge = { it.messagerie },
             natif = EcranNatif.MessagerieGestion),
         EcranPlus("compteurs", "Compteurs", Icons.Filled.Speed),
@@ -48,6 +74,9 @@ object Configuration {
     /** Ecran a ouvrir quand on touche une notification push. */
     fun ecranPourNotification(type: String?, entite: String?): String? = when {
         type == "nouveau_message" -> "messagerie"
+        type == "message_equipe" -> "mes-messages"
+        type == "message_salarie" -> "equipe-messages"
+        type == "stock_bas" -> "stock"
         type == "relance" || type == "paiement_recu" -> "impayes"
         entite == "facture" -> "factures"
         else -> null

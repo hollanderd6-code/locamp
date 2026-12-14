@@ -27,9 +27,24 @@ data class EtatWeb(
         val principal: Boolean, val destructif: Boolean, val desactive: Boolean,
     )
     data class Recherche(val invite: String, val valeur: String)
-    data class Badges(val factures: Int, val messagerie: Int, val notifications: Int)
+    /** equipe / mesMessages : messages de l'equipe (gestion) et du camping (salarie). */
+    data class Badges(
+        val factures: Int, val messagerie: Int, val notifications: Int,
+        val equipe: Int = 0, val mesMessages: Int = 0,
+    )
     data class Choix(val id: String, val nom: String)
-    data class Utilisateur(val nom: String, val email: String, val admin: Boolean) {
+    /** role « salarie » : ecrans Ventes et Messages seulement ; equipe : droit de gerer les salaries. */
+    data class Utilisateur(
+        val nom: String, val email: String, val admin: Boolean,
+        val role: String? = null, val equipe: Boolean = false,
+    ) {
+        val libelleRole: String
+            get() = when (role) {
+                "salarie" -> "Salarié"
+                "comptabilite" -> "Comptabilité"
+                "lecture" -> "Lecture seule"
+                else -> if (admin) "Administrateur" else "Gestionnaire"
+            }
         val initiales: String
             get() = nom.split(' ', '.').filter { it.isNotBlank() }.take(2)
                 .joinToString("") { it.first().uppercase() }
@@ -70,14 +85,20 @@ data class EtatWeb(
                     )
                 },
                 recherche = r?.let { Recherche(it.optString("invite", "Rechercher"), it.optString("valeur")) },
-                badges = Badges(b.optInt("factures"), b.optInt("messagerie"), b.optInt("notifications")),
+                badges = Badges(
+                    b.optInt("factures"), b.optInt("messagerie"), b.optInt("notifications"),
+                    b.optInt("equipe"), b.optInt("mesMessages"),
+                ),
                 contexte = Contexte(
                     campings = c.optJSONArray("campings").objets().map { Choix(it.optString("id"), it.optString("nom")) },
                     campingActif = c.optStringOuNull("campingActif"),
                     nomCamping = c.optStringOuNull("nomCamping"),
                     exercices = c.optJSONArray("exercices").objets().map { Choix(it.optString("id"), it.optString("nom")) },
                     exerciceActif = c.optStringOuNull("exerciceActif"),
-                    utilisateur = Utilisateur(u.optString("nom"), u.optString("email"), u.optBoolean("admin")),
+                    utilisateur = Utilisateur(
+                        u.optString("nom"), u.optString("email"), u.optBoolean("admin"),
+                        u.optStringOuNull("role"), u.optBoolean("equipe"),
+                    ),
                 ),
             )
         }

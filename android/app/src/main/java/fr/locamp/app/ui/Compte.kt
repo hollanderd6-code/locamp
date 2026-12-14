@@ -73,7 +73,7 @@ fun FeuilleCompte(etat: EtatWeb, fermer: () -> Unit) {
                 supportingContent = {
                     Text(
                         listOfNotNull(
-                            if (Configuration.ESPACES_CAMPING) (if (u.admin) "Administrateur" else "Gestionnaire") else null,
+                            if (Configuration.ESPACES_CAMPING) u.libelleRole else null,
                             ctx.nomCamping,
                         ).joinToString(" · ").ifBlank { u.email },
                     )
@@ -92,7 +92,7 @@ fun FeuilleCompte(etat: EtatWeb, fermer: () -> Unit) {
                         colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                     )
                 }
-                if (Configuration.ESPACES_CAMPING) {
+                if (Configuration.ESPACES_CAMPING && !Pont.estSalarie) {
                     ListItem(
                         modifier = Modifier.clickable { fermer(); Pont.changerCamping("__new__") },
                         leadingContent = { Icon(Icons.Filled.Add, null) },
@@ -102,7 +102,7 @@ fun FeuilleCompte(etat: EtatWeb, fermer: () -> Unit) {
                 }
             }
 
-            if (ctx.exercices.isNotEmpty()) {
+            if (ctx.exercices.isNotEmpty() && !Pont.estSalarie) {
                 Titre("Exercice")
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
