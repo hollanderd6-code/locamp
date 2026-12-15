@@ -58,12 +58,12 @@ android {
             // la nouvelle app la remplace par une simple mise a jour.
             applicationId = "locamp.onrender.com"
             versionCode = 100
-            buildConfigField("String", "LOCAMP_URL", "\"https://locamp.onrender.com/\"")
+            buildConfigField("String", "LOCAMP_URL", "\"https://locamp.fr/\"")
         }
         create("locataire") {
             dimension = "app"
             applicationId = "fr.locamp.portail"
-            buildConfigField("String", "LOCAMP_URL", "\"https://locamp.onrender.com/portail/\"")
+            buildConfigField("String", "LOCAMP_URL", "\"https://locamp.fr/portail/\"")
         }
     }
 

@@ -45,7 +45,7 @@ final class Pont: NSObject {
 
     @ObservationIgnored let adresse: URL = {
         let brut = Bundle.main.object(forInfoDictionaryKey: "LocampURL") as? String
-        return URL(string: brut ?? "") ?? URL(string: "https://locamp.onrender.com/")!
+        return URL(string: brut ?? "") ?? URL(string: "https://locamp.fr/")!
     }()
 
     @ObservationIgnored private(set) var webView: WKWebView!

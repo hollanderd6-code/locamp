@@ -49,7 +49,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: fr.locamp.gestion
         INFOPLIST_FILE: Config/Gestion-Info.plist
         CODE_SIGN_ENTITLEMENTS: Config/Gestion.entitlements
-        LOCAMP_URL: "https://locamp.onrender.com/"
+        LOCAMP_URL: "https://locamp.fr/"
     dependencies:
       - package: Firebase
         product: FirebaseMessaging
@@ -67,7 +67,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: fr.locamp.portail
         INFOPLIST_FILE: Config/Portail-Info.plist
         CODE_SIGN_ENTITLEMENTS: Config/Portail.entitlements
-        LOCAMP_URL: "https://locamp.onrender.com/portail/"
+        LOCAMP_URL: "https://locamp.fr/portail/"
     dependencies:
       - package: Firebase
         product: FirebaseMessaging
