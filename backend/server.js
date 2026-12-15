@@ -155,6 +155,12 @@ app.use(express.json({ limit: '2mb' }));
    sinon l'ecran de connexion — de quoi faire rejeter la soumission. */
 app.get(['/confidentialite', '/politique-de-confidentialite'], (req, res) =>
   res.sendFile(require('path').join(__dirname, 'public', 'confidentialite.html')));
+// Page d'assistance (URL demandee par l'App Store et le Play Store).
+app.get(['/support', '/assistance', '/aide'], (req, res) =>
+  res.sendFile(require('path').join(__dirname, 'public', 'support.html')));
+// Suppression de compte (lien exige par l'App Store et le Play Store).
+app.get('/suppression-compte', (req, res) =>
+  res.sendFile(require('path').join(__dirname, 'public', 'suppression-compte.html')));
 
 /* Lien de confiance de l'application Android. Android verifie ici que le
    site autorise l'application a s'afficher sans barre d'adresse.
