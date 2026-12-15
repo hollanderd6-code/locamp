@@ -1,157 +1,157 @@
 [
   {
     "ecran": "gestion-ordi-00-connexion",
-    "ms": 3844,
+    "ms": 3902,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-01-dashboard",
-    "ms": 693,
+    "ms": 688,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-02-carte",
-    "ms": 767,
+    "ms": 710,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-03-emplacements",
-    "ms": 1585,
+    "ms": 1057,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-04-residents",
-    "ms": 947,
+    "ms": 812,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-05-contrats",
-    "ms": 841,
+    "ms": 1176,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-06-signatures",
-    "ms": 830,
+    "ms": 797,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-07-factures",
-    "ms": 876,
+    "ms": 740,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-08-reglements",
-    "ms": 896,
+    "ms": 833,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-09-impayes",
-    "ms": 931,
+    "ms": 780,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-10-messagerie",
-    "ms": 982,
+    "ms": 850,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-11-compteurs",
-    "ms": 750,
+    "ms": 699,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-12-compta",
-    "ms": 916,
+    "ms": 798,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-13-parametres",
-    "ms": 1992,
+    "ms": 1625,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-14-administration",
-    "ms": 901,
+    "ms": 697,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-00-connexion",
-    "ms": 3761,
+    "ms": 2787,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-01-dashboard",
-    "ms": 730,
+    "ms": 729,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-02-carte",
-    "ms": 783,
+    "ms": 733,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-03-emplacements",
-    "ms": 1237,
+    "ms": 1068,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-04-residents",
-    "ms": 933,
+    "ms": 812,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-05-contrats",
-    "ms": 924,
+    "ms": 832,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-06-signatures",
-    "ms": 872,
+    "ms": 822,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-07-factures",
-    "ms": 1213,
+    "ms": 809,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-08-reglements",
-    "ms": 916,
+    "ms": 832,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-09-impayes",
-    "ms": 847,
+    "ms": 831,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-10-messagerie",
-    "ms": 1318,
+    "ms": 868,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-11-compteurs",
-    "ms": 744,
+    "ms": 811,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-12-compta",
-    "ms": 969,
+    "ms": 883,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-13-parametres",
-    "ms": 1906,
+    "ms": 1574,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-14-administration",
-    "ms": 762,
+    "ms": 740,
     "problemes": []
   },
   {
     "ecran": "portail-tel-00-connexion",
-    "ms": 2906,
+    "ms": 2407,
     "problemes": []
   },
   {
@@ -161,37 +161,37 @@
   },
   {
     "ecran": "portail-tel-2-factures",
-    "ms": 723,
+    "ms": 705,
     "problemes": []
   },
   {
     "ecran": "portail-tel-3-messages",
-    "ms": 798,
+    "ms": 741,
     "problemes": []
   },
   {
     "ecran": "portail-tel-4-documents",
-    "ms": 754,
+    "ms": 728,
     "problemes": []
   },
   {
     "ecran": "portail-ordi-00-connexion",
-    "ms": 2583,
+    "ms": 2227,
     "problemes": []
   },
   {
     "ecran": "portail-ordi-1-solde",
-    "ms": 689,
+    "ms": 678,
     "problemes": []
   },
   {
     "ecran": "portail-ordi-2-factures",
-    "ms": 683,
+    "ms": 676,
     "problemes": []
   },
   {
     "ecran": "portail-ordi-3-messages",
-    "ms": 700,
+    "ms": 687,
     "problemes": []
   },
   {
