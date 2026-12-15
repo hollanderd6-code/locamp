@@ -18,7 +18,13 @@ final class Espace {
     @ObservationIgnored private var enCours = false
 
     var dues: [Facture] { factures.filter(\.aRegler) }
-    var totalDu: Double { dues.reduce(0) { $0 + $1.reste.valeur } }
+    private var dusFactures: Double { dues.reduce(0) { $0 + $1.reste.valeur } }
+    /// Factures + solde repris d'avant Locamp (une avance vient en déduction).
+    var totalDu: Double { max(0, dusFactures + resteRepris - avanceRepris) }
+    var resteRepris: Double { moi?.solde_repris?.reste.valeur ?? 0 }
+    var avanceRepris: Double { moi?.solde_repris?.avance.valeur ?? 0 }
+    /// Ce qui reste de l'avance une fois les sommes dues déduites.
+    var avanceRestante: Double { max(0, avanceRepris - dusFactures - resteRepris) }
     var retardMax: Int { dues.map(\.retard).max() ?? 0 }
     var nonLues: Int { notifications.filter { !$0.lu }.count }
     var messagesNonLus: [NotificationPortail] { notifications.filter { !$0.lu && $0.type == "nouveau_message" } }

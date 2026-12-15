@@ -48,6 +48,14 @@ struct FacturesView: View {
                     }
                 }
 
+                // Le solde repris n'est pas une facture : une ligne à part, sans PDF ni paiement.
+                if filtre != .payees, espace.resteRepris > 0.004 || espace.avanceRepris > 0.004 {
+                    Section {
+                        LigneSoldeRepris(reste: espace.resteRepris, avance: espace.avanceRepris,
+                                         date: espace.moi?.solde_repris?.date_reprise)
+                    }
+                }
+
                 ForEach(parAnnee, id: \.annee) { groupe in
                     Section(groupe.annee) {
                         ForEach(groupe.factures) { f in
@@ -72,7 +80,7 @@ struct FacturesView: View {
                 }
             }
             .overlay {
-                if liste.isEmpty {
+                if liste.isEmpty && (filtre == .payees || (espace.resteRepris <= 0.004 && espace.avanceRepris <= 0.004)) {
                     ContentUnavailableView(filtre == .toutes ? "Aucune facture" : "Rien ici",
                                            systemImage: "doc.text",
                                            description: Text(filtre == .aRegler ? "Vous êtes à jour. Merci !"
@@ -112,5 +120,29 @@ struct FacturesView: View {
         } catch {
             session.afficher(error.localizedDescription, erreur: true)
         }
+    }
+}
+
+
+/// Le solde d'avant Locamp, repris par le camping : ce qu'il reste à régler, ou l'avance.
+private struct LigneSoldeRepris: View {
+    let reste: Double
+    let avance: Double
+    let date: String?
+
+    var body: some View {
+        let du = reste > 0.004
+        HStack(alignment: .firstTextBaseline) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Solde antérieur").font(.headline)
+                if let date { Text("Repris de votre compte au \(Format.jour(date))").font(.subheadline).foregroundStyle(.secondary) }
+                Text(du ? "À régler auprès du camping" : "Avance en votre faveur")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(du ? .orange : .green)
+            }
+            Spacer()
+            Text(Format.euros(du ? reste : avance)).font(.headline.monospacedDigit())
+        }
+        .padding(.vertical, 2)
     }
 }
