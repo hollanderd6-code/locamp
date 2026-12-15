@@ -49,7 +49,7 @@ final class Session {
     /// Adresse du serveur, lue dans Info.plist (reglage LOCAMP_URL).
     @ObservationIgnored let base: URL = {
         let brut = Bundle.main.object(forInfoDictionaryKey: "LocampURL") as? String ?? ""
-        let u = URL(string: brut) ?? URL(string: "https://locamp.onrender.com/")!
+        let u = URL(string: brut) ?? URL(string: "https://locamp.fr/")!
         var c = URLComponents()
         c.scheme = u.scheme; c.host = u.host; c.port = u.port
         return c.url ?? u
