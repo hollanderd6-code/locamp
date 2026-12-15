@@ -2672,6 +2672,8 @@ window.chargerReleve = async (id, annee) => {
                     ? `<span class="ptype sejour">Paiement</span> ${esc(l.libelle.replace(/^Paiement — /, ''))}`
                     : l.type === 'avoir'
                       ? `<span class="ptype caution">Avoir</span> ${esc(l.libelle)}`
+                      : l.type === 'reprise'
+                        ? `<span class="ptype vente">Reprise</span> ${esc(l.libelle)}`
                       : `<span class="ptype charge">Facture</span> ${esc(l.libelle.replace(/^Facture /, ''))}`}</td>
               <td class="right" data-l="Débit">${l.debit ? eur(l.debit) : ''}</td>
               <td class="right" data-l="Crédit" style="color:var(--sapin)">${l.credit ? eur(l.credit) : ''}</td>
@@ -3070,7 +3072,7 @@ window.lettrerCredit = async (residentId) => {
     route();
   } catch (e) { toast(e.message, true); }
 };
-window.encaisserFacture = async (factureId, residentId, reste) => {
+window.encaisserFacture = async (factureId, residentId, reste, surReprise = false) => {
   const { moyens } = await api('/api/moyens-paiement').catch(() => ({ moyens: [] }));
   const opts = moyens.length
     ? moyens.map((m) => `<option value="${esc(m.code)}">${esc(m.libelle)}</option>`).join('')
@@ -3083,12 +3085,12 @@ window.encaisserFacture = async (factureId, residentId, reste) => {
       <button type="button" class="btn btn-ghost btn-sm" data-act="retirerLigne">✕</button>
     </div>`;
   openDrawer(`
-    <h2>Encaisser sur la facture</h2>
+    <h2>${surReprise ? 'Encaisser sur le solde repris' : 'Encaisser sur la facture'}</h2>
     <p class="muted" style="margin-top:4px">Reste dû : <strong>${eur(reste)}</strong></p>
     <form id="f-encf" style="margin-top:12px">
       <div id="enc-lignes">${ligne(reste != null ? Number(reste).toFixed(2) : '')}</div>
       <button type="button" class="btn btn-ghost btn-sm" id="enc-add">+ Ajouter un règlement (paiement mixte)</button>
-      <div style="margin-top:16px"><button class="btn btn-primary btn-block">Encaisser sur cette facture</button></div>
+      <div style="margin-top:16px"><button class="btn btn-primary btn-block">${surReprise ? 'Encaisser sur ce solde' : 'Encaisser sur cette facture'}</button></div>
     </form>`);
   $('#enc-add').addEventListener('click', () => $('#enc-lignes').insertAdjacentHTML('beforeend', ligne()));
   $('#f-encf').addEventListener('submit', async (e) => {
@@ -3103,7 +3105,7 @@ window.encaisserFacture = async (factureId, residentId, reste) => {
       for (const l of lignes) {
         await api('/api/reglements', { method: 'POST', body: {
           resident_id: residentId, mode: l.mode, montant: l.montant, reference: l.reference,
-          affectations: [{ facture_id: factureId, montant: l.montant }],
+          affectations: [{ [surReprise ? 'reprise_id' : 'facture_id']: factureId, montant: l.montant }],
         } });
       }
       closeDrawer(); toast('Encaissement enregistré'); route();
@@ -3119,10 +3121,14 @@ window.voirDoc = async (id) => {
    Au moins un moyen de contact est requis : e-mail OU téléphone (l'un ou
    l'autre suffit). Le serveur applique la même règle. */
 window.formResident = async (id = null) => {
-  const [{ emplacements }, r] = await Promise.all([
+  const [{ emplacements }, fiche, prochain] = await Promise.all([
     api('/api/emplacements'),
-    id ? api('/api/residents/' + id).then((d) => d.resident) : Promise.resolve(null),
+    id ? api('/api/residents/' + id) : Promise.resolve(null),
+    id ? Promise.resolve(null) : api('/api/residents/prochain-compte').catch(() => null),
   ]);
+  const r = fiche ? fiche.resident : null;
+  const rep = fiche ? fiche.reprise : null;
+  const admin = MON_ROLE === 'admin';
   /* Meme deduction que sur la carte : la colonne « statut » ne dit pas qui
      habite ou. S'y fier proposait des emplacements deja occupes, et ecartait
      des emplacements libres mal etiquetes. On garde l'emplacement actuel du
@@ -3165,11 +3171,54 @@ window.formResident = async (id = null) => {
       <label>N° TVA intracom.<input name="tva_intra" value="${v('tva_intra')}" placeholder="FR12552100555"></label>
       <label>Code postal<input name="adresse_cp" value="${v('adresse_cp')}"></label>
       <label>Ville<input name="adresse_ville" value="${v('adresse_ville')}"></label>
+      <div class="full" style="margin-top:12px;padding-top:12px;border-top:1px solid var(--hairline)">
+        <div style="font-size:13px;font-weight:600;color:var(--encre)">Comptabilité</div>
+        <p class="muted" style="margin:4px 0 0;font-size:12.5px">Le numéro de compte client est proposé automatiquement.
+          Vous pouvez le remplacer par celui que le résident a déjà chez votre comptable : deux résidents ne peuvent pas avoir le même.</p>
+      </div>
+      <label>Compte client<input name="compte_comptable" id="res-compte" autocomplete="off"
+        value="${esc((r && r.compte_comptable) || (prochain && prochain.compte) || '')}"
+        data-initial="${esc((r && r.compte_comptable) || (prochain && prochain.compte) || '')}"></label>
+      <p class="muted" id="res-compte-aide" style="margin:0;align-self:end;font-size:12.5px"></p>
+      ${admin ? `
+      <div class="full" style="margin-top:6px"><strong>Solde de reprise</strong>
+        <p class="muted" style="margin:4px 0 0;font-size:12.5px">Ce que le résident devait (ou avait payé d\u2019avance) avant Locamp, d\u2019après votre ancien logiciel ou votre cahier.
+          Ce n\u2019est pas une facture : pas de TVA, pas de chiffre d\u2019affaires. Laissez 0 s\u2019il n\u2019y a rien à reprendre.</p>
+      </div>
+      <label>Montant (€)<input name="rep_montant" type="number" step="0.01" min="0" inputmode="decimal"
+        value="${rep ? Math.abs(rep.montant).toFixed(2) : ''}" placeholder="0,00"></label>
+      <label>Sens<select name="rep_sens">
+        <option value="debiteur" ${!rep || rep.montant > 0 ? 'selected' : ''}>Débiteur (il doit)</option>
+        <option value="crediteur" ${rep && rep.montant < 0 ? 'selected' : ''}>Créditeur (avance)</option></select></label>
+      <label>Solde arrêté au<input name="rep_date" type="date" value="${esc(rep ? rep.date_reprise : dateRepriseDefaut())}"></label>
+      <label>Libellé (facultatif)<input name="rep_libelle" value="${esc((rep && rep.libelle) || '')}" placeholder="Solde ancien logiciel"></label>` : ''}
       <div class="full"><button class="btn btn-primary btn-block">${r ? 'Enregistrer' : 'Créer le résident'}</button></div>
     </form>`);
+  // Contrôle immédiat du numéro de compte : on prévient avant l'enregistrement.
+  const champCompte = $('#res-compte');
+  champCompte.addEventListener('change', async () => {
+    const aide = $('#res-compte-aide');
+    const val = champCompte.value.trim();
+    aide.textContent = ''; aide.style.color = '';
+    if (!val || val === champCompte.dataset.initial) return;
+    try {
+      const c = await api('/api/residents/compte-libre?compte=' + encodeURIComponent(val) + (r ? '&sauf=' + r.id : ''));
+      aide.textContent = c.libre ? 'Numéro libre.' : c.error;
+      aide.style.color = c.libre ? 'var(--sapin)' : 'var(--rouge)';
+    } catch { /* le contrôle sera refait à l'enregistrement */ }
+  });
   $('#f-res').addEventListener('submit', async (e) => {
     e.preventDefault();
     const body = Object.fromEntries(new FormData(e.target).entries());
+    // Le solde de reprise s'enregistre à part, une fois le résident créé.
+    const repSaisie = admin ? {
+      montant: Number(String(body.rep_montant || '0').replace(',', '.')) || 0,
+      sens: body.rep_sens, date_reprise: body.rep_date, libelle: body.rep_libelle,
+    } : null;
+    for (const k of ['rep_montant', 'rep_sens', 'rep_date', 'rep_libelle']) delete body[k];
+    // Numéro proposé et laissé tel quel : le serveur l'attribue (et avance la séquence).
+    if (!r && body.compte_comptable === champCompte.dataset.initial) delete body.compte_comptable;
+    if (r && !String(body.compte_comptable || '').trim()) delete body.compte_comptable;
     if (!String(body.email || '').trim() && !String(body.telephone || '').trim()) {
       const aide = $('#res-contact-aide');
       if (aide) aide.style.color = 'var(--rouge)';
@@ -3180,13 +3229,34 @@ window.formResident = async (id = null) => {
     // en modification, un champ vidé doit être effacé -> on n'élague qu'à la création
     if (!r) { for (const k in body) if (body[k] === '') delete body[k]; }
     else { for (const k in body) if (body[k] === '') body[k] = null; }
+    let rid = id;
     try {
       if (r) await api('/api/residents/' + id, { method: 'PUT', body });
-      else await api('/api/residents', { method: 'POST', body });
-      closeDrawer(); toast(r ? 'Résident modifié' : 'Résident créé'); route();
-    } catch (err) { toast(err.message, true); }
+      else rid = (await api('/api/residents', { method: 'POST', body })).resident.id;
+    } catch (err) { toast(err.message, true); return; }
+    const repAvant = rep ? Math.abs(rep.montant) : 0;
+    const repChange = repSaisie && (repSaisie.montant !== repAvant
+      || (rep && ((rep.montant < 0 ? 'crediteur' : 'debiteur') !== repSaisie.sens
+        || rep.date_reprise !== repSaisie.date_reprise || (rep.libelle || '') !== (repSaisie.libelle || ''))));
+    if (repChange) {
+      try { await api('/api/residents/' + rid + '/reprise', { method: 'PUT', body: repSaisie }); }
+      catch (err) {
+        toast((r ? 'Résident modifié' : 'Résident créé') + ', mais le solde de reprise n\u2019a pas été enregistré : ' + err.message, true);
+        closeDrawer(); route(); return;
+      }
+    }
+    closeDrawer(); toast(r ? 'Résident modifié' : 'Résident créé'); route();
   });
 };
+
+// Date proposée pour un solde de reprise : la veille du premier jour de l'exercice
+// qui commence (en décembre : le 31 décembre), sinon la veille d'aujourd'hui.
+function dateRepriseDefaut() {
+  const d = new Date();
+  if (d.getMonth() === 11) return d.getFullYear() + '-12-31';
+  d.setDate(d.getDate() - 1);
+  return d.toISOString().slice(0, 10);
+}
 
 /* ---------- Emplacements ---------- */
 /* ---------- Emplacements : liste + fiche ----------
@@ -6776,7 +6846,7 @@ function impLigneListe(d) {
         <div style="font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">
           ${esc(d.nom)}</div>
         <div class="muted" style="font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">
-          ${d.factures.length} facture${d.factures.length > 1 ? 's' : ''}${d.relances ? ' · ' + d.relances + ' relance' + (d.relances > 1 ? 's' : '') : ''}</div>
+          ${impNbTexte(d.factures, true)}${d.relances ? ' · ' + d.relances + ' relance' + (d.relances > 1 ? 's' : '') : ''}</div>
       </div>
       <div style="text-align:right;flex:none">
         <div style="font-size:14px;font-variant-numeric:tabular-nums;font-weight:600">${eur(d.total)}</div>
@@ -6804,6 +6874,15 @@ window.ouvrirDebiteur = (id) => { IMP_SEL = id; majFicheDebiteur(); majListeImpa
 window.filtrerImpayes = (k) => { IMP_FILTRE = k; IMP_SEL = null; vueImpayes(); };
 window.chercherImpayes = (v) => { IMP_Q = v; majListeImpayes(); };
 
+// « 2 factures impayées », « Solde repris impayé », « Solde repris + 1 facture impayée ».
+// Court (liste) : « 2 factures », « Solde repris », « Solde repris + 1 facture ».
+function impNbTexte(lignes, court = false) {
+  const nf = lignes.filter((f) => !f.reprise).length;
+  const fact = nf ? `${nf} facture${nf > 1 ? 's' : ''}${court ? '' : ` impayée${nf > 1 ? 's' : ''}`}` : '';
+  if (!lignes.some((f) => f.reprise)) return fact;
+  return fact ? 'Solde repris + ' + fact : (court ? 'Solde repris' : 'Solde repris impayé');
+}
+
 function impFiche(d) {
   const r = impRetardTexte(d.pireRetard);
   const lignes = d.factures.slice()
@@ -6818,7 +6897,8 @@ function impFiche(d) {
         <div style="text-align:right;font-size:14px;font-variant-numeric:tabular-nums">${eur(f.reste)}</div>
         <div style="text-align:right">
           <button class="btn btn-ghost btn-sm" data-act="encaisserFacture"
-                  data-a1="${f.id}" data-a2="${d.id}" data-a3="${f.reste}" data-num="3">Encaisser</button>
+                  data-a1="${f.id}" data-a2="${d.id}" data-a3="${f.reste}" data-a4="${f.reprise ? 1 : 0}"
+                  data-num="3" data-bool="4">Encaisser</button>
         </div>
       </div>`;
     }).join('');
@@ -6829,7 +6909,7 @@ function impFiche(d) {
       <div style="flex:1;min-width:220px">
         <h1 style="margin:0;font-size:24px;line-height:1.15">${esc(d.nom)}</h1>
         <div class="muted" style="font-size:13.5px;margin-top:4px">
-          ${d.factures.length} facture${d.factures.length > 1 ? 's' : ''} impayée${d.factures.length > 1 ? 's' : ''}
+          ${impNbTexte(d.factures)}
           ${d.email ? ' · ' + esc(d.email) : ''}${d.telephone ? ' · ' + esc(d.telephone) : ''}
         </div>
         <div style="display:flex;gap:7px;margin-top:11px;flex-wrap:wrap">
@@ -6864,7 +6944,7 @@ function impFiche(d) {
       <div class="card" style="padding:0;overflow:hidden">
         <div style="padding:13px 18px;border-bottom:1px solid var(--hairline);display:flex;
                     align-items:center;justify-content:space-between;gap:12px">
-          <div style="font-size:14px;font-weight:600">Factures impayées</div>
+          <div style="font-size:14px;font-weight:600">${d.factures.some((f) => f.reprise) ? 'Sommes dues' : 'Factures impayées'}</div>
           <div class="muted" style="font-size:12.5px">délai de paiement : ${IMP_CACHE.delai} j</div>
         </div>
         ${lignes}
@@ -7097,7 +7177,7 @@ async function vueCompta() {
     <div class="compta-duo">
     <div class="card">
       <div class="card-actions"><h2>Comptes clients (auxiliaires)</h2></div>
-      <p class="muted">Chaque client reçoit automatiquement un numéro de compte à sa création (ex. 41100001). Réglez la racine ci-dessous, puis attribuez un compte aux clients existants qui n'en ont pas.</p>
+      <p class="muted">Chaque client reçoit automatiquement un numéro de compte à sa création (ex. 41100001). Réglez la racine ci-dessous, puis attribuez un compte aux clients existants qui n'en ont pas. Vous pouvez aussi remplacer le numéro d\u2019un client par le sien dans sa fiche (Modifier) : un numéro déjà pris est refusé.</p>
       <div class="toolbar" style="margin-top:10px">
         <label style="margin:0">Racine<input id="cc-racine" value="${esc((camping?.parametres?.comptabilite || {}).racine_client || '411')}" style="width:110px"></label>
         <label style="margin:0">Chiffres de séquence<input id="cc-lng" type="number" min="2" max="8" value="${(camping?.parametres?.comptabilite || {}).longueur_seq_client || 5}" style="width:90px"></label>
@@ -7106,6 +7186,15 @@ async function vueCompta() {
       </div>
       <p class="muted" style="margin-top:8px">Aperçu : <strong id="cc-apercu"></strong></p>
     </div>
+
+    ${MON_ROLE === 'admin' ? `
+    <div class="card">
+      <div class="card-actions"><h2>Soldes de reprise</h2>
+        <button class="btn btn-primary" data-act="saisirReprises">Saisir les soldes</button></div>
+      <p class="muted">Pour démarrer sur Locamp avec les soldes de votre ancien logiciel ou de votre cahier :
+        ce que chaque résident vous doit (débiteur) ou a payé d\u2019avance (créditeur), à une date d\u2019arrêté.
+        Ce ne sont pas des factures : ni TVA, ni chiffre d\u2019affaires. Les paiements suivants remboursent d\u2019abord ces soldes.</p>
+    </div>` : ''}
 
     <div class="card">
       <div class="card-actions"><h2>Exports comptables</h2></div>
@@ -7162,6 +7251,82 @@ window.enregistrerRacine = async () => {
     majApercuCompte();
   } catch (e) { toast(e.message, true); }
 };
+/* Saisie groupée des soldes de reprise : une ligne par résident actif, une
+   date d'arrêté commune. Seules les lignes modifiées sont envoyées. */
+window.saisirReprises = async () => {
+  let residents, reprises;
+  try {
+    [{ residents }, { reprises }] = await Promise.all([
+      api('/api/residents'), api('/api/residents/reprises'),
+    ]);
+  } catch (e) { toast(e.message, true); return; }
+  const parRes = {}; reprises.forEach((p) => { parRes[p.resident_id] = p; });
+  const liste = residents.filter((x) => x.actif !== false || parRes[x.id])
+    .sort((a, b) => `${a.nom} ${a.prenom || ''}`.localeCompare(`${b.nom} ${b.prenom || ''}`, 'fr', { sensitivity: 'base' }));
+  const dateCommune = (reprises[0] && reprises[0].date_reprise) || dateRepriseDefaut();
+  openDrawer(`
+    <h2>Soldes de reprise</h2>
+    <p class="muted" style="margin-top:4px;font-size:13px">Indiquez le solde de chaque résident d\u2019après votre ancien logiciel.
+      Laissez vide (ou 0) s\u2019il est à jour. <strong>Débiteur</strong> : il vous doit cette somme.
+      <strong>Créditeur</strong> : il vous a payé d\u2019avance.</p>
+    <form id="f-reprises" style="margin-top:12px">
+      <label style="max-width:220px">Soldes arrêtés au<input type="date" name="date" value="${esc(dateCommune)}" required></label>
+      <div style="margin-top:12px;border:1px solid var(--hairline);border-radius:var(--r-s);overflow:hidden">
+        ${liste.map((x) => {
+          const p = parRes[x.id];
+          return `
+          <div class="rep-ligne" data-id="${x.id}" data-initial="${p ? p.montant : 0}"
+               style="display:grid;grid-template-columns:1fr 110px 130px;gap:8px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--hairline)">
+            <div style="min-width:0">
+              <div style="font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(`${x.prenom ? x.prenom + ' ' : ''}${x.nom}`)}</div>
+              <div class="muted" style="font-size:12px">${esc(x.compte_comptable || '')}${p && p.regle ? ' · ' + eur(p.regle) + ' déjà réglé' : ''}</div>
+            </div>
+            <input name="montant" type="number" step="0.01" min="0" inputmode="decimal" placeholder="0,00"
+                   value="${p ? Math.abs(p.montant).toFixed(2) : ''}" style="margin:0">
+            <select name="sens" style="margin:0">
+              <option value="debiteur" ${!p || p.montant > 0 ? 'selected' : ''}>Débiteur</option>
+              <option value="crediteur" ${p && p.montant < 0 ? 'selected' : ''}>Créditeur</option></select>
+          </div>`;
+        }).join('') || '<p class="muted" style="padding:12px">Aucun résident.</p>'}
+      </div>
+      <p class="muted" id="rep-total" style="margin:10px 0 0;font-size:13px"></p>
+      <div style="margin-top:14px"><button class="btn btn-primary btn-block">Enregistrer les soldes</button></div>
+    </form>`);
+  const form = $('#f-reprises');
+  const valeur = (el) => {
+    const m = Math.round((Number(String(el.querySelector('[name=montant]').value || '0').replace(',', '.')) || 0) * 100) / 100;
+    return el.querySelector('[name=sens]').value === 'crediteur' ? -m : m;
+  };
+  const majTotal = () => {
+    let deb = 0, cre = 0;
+    form.querySelectorAll('.rep-ligne').forEach((el) => { const v = valeur(el); if (v > 0) deb += v; else cre -= v; });
+    $('#rep-total').innerHTML = `Total débiteur : <strong>${eur(deb)}</strong> · Total créditeur : <strong>${eur(cre)}</strong>`;
+  };
+  form.addEventListener('input', majTotal); form.addEventListener('change', majTotal); majTotal();
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const date = form.querySelector('[name=date]').value;
+    const aEnvoyer = [...form.querySelectorAll('.rep-ligne')].filter((el) => {
+      const p = parRes[el.dataset.id];
+      return valeur(el) !== Number(el.dataset.initial) || (p && valeur(el) !== 0 && p.date_reprise !== date);
+    });
+    if (!aEnvoyer.length) { closeDrawer(); toast('Aucun changement.'); return; }
+    const erreurs = [];
+    for (const el of aEnvoyer) {
+      const v = valeur(el);
+      try {
+        await api('/api/residents/' + el.dataset.id + '/reprise', { method: 'PUT', body: {
+          montant: Math.abs(v), sens: v < 0 ? 'crediteur' : 'debiteur', date_reprise: date,
+          libelle: (parRes[el.dataset.id] || {}).libelle || null,
+        } });
+      } catch (err) { erreurs.push(el.querySelector('div div').textContent + ' : ' + err.message); }
+    }
+    const ok = aEnvoyer.length - erreurs.length;
+    if (erreurs.length) toast(ok + ' solde(s) enregistré(s). Non enregistré(s) : ' + erreurs.join(' ; '), true);
+    else { closeDrawer(); toast(ok + ' solde' + (ok > 1 ? 's' : '') + ' de reprise enregistré' + (ok > 1 ? 's' : '') + '.'); }
+  });
+};
+
 window.attribuerComptes = async () => {
   /* Cette action n'envoie PAS la racine : le serveur utilise celle qui est
      enregistrée dans les paramètres. Un utilisateur qui modifie le champ

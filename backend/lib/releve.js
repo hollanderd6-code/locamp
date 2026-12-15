@@ -1,4 +1,5 @@
 const { supabase } = require('./supabase');
+const { lireReprises } = require('./reprise');
 
 /* ============================================================
    Relevé de compte client (grand livre auxiliaire), par EXERCICE FISCAL.
@@ -60,6 +61,7 @@ async function buildReleve(campingId, residentId, exercice = null) {
 
   const resident = resRes.data;
   if (!resident) return null;
+  const reprise = (await lireReprises(campingId, [residentId])).get(residentId) || null;
 
   const dm = Math.min(Math.max(Number((campRes.data?.parametres || {}).exercice_debut_mois || 1), 1), 12);
   const scelle = {};   // exercice (année de début) -> solde de clôture scellé
@@ -84,8 +86,17 @@ async function buildReleve(campingId, residentId, exercice = null) {
       reference: g.reference || null, debit: 0, credit: r2(g.montant), reglement_id: g.id, mode: g.mode,
     });
   }
+  // Solde de reprise (d'avant Locamp) : débit s'il est débiteur, crédit s'il est créditeur.
+  if (reprise) {
+    mouvements.push({
+      date: String(reprise.date_reprise).slice(0, 10), type: 'reprise',
+      libelle: reprise.libelle || 'Solde repris (avant Locamp)',
+      reference: null, debit: reprise.montant > 0 ? reprise.montant : 0,
+      credit: reprise.montant < 0 ? r2(-reprise.montant) : 0, reprise_id: reprise.id,
+    });
+  }
   mouvements.forEach((m) => { m.ex = exStart(m.date, dm); });
-  const rang = { facture: 0, avoir: 1, reglement: 2 };
+  const rang = { reprise: -1, facture: 0, avoir: 1, reglement: 2 };
   mouvements.sort((a, b) => a.date.localeCompare(b.date) || (rang[a.type] - rang[b.type]));
 
   // ---- Exercices disponibles (+ ceux scellés même sans mouvement) ----
@@ -150,6 +161,7 @@ async function buildReleve(campingId, residentId, exercice = null) {
     totaux: { facture: totalDebit, regle: totalCredit, solde_fin: solde },
     solde_total: soldeTotal,
     par_annee: parAnnee,
+    reprise,
   };
 }
 

@@ -1,7 +1,9 @@
 const { supabase } = require('./supabase');
+const { resteReprise } = require('./reprise');
 
 // Recalcule montant_regle + statut d'une facture à partir de tous les règlements qui l'affectent.
 async function recomputeFacture(campingId, factureId) {
+  if (!factureId) return;   // imputation sur une reprise de solde : rien à recalculer
   const { data: facture } = await supabase.from('factures')
     .select('id,total_ttc,statut').eq('camping_id', campingId).eq('id', factureId).maybeSingle();
   if (!facture || ['avoir', 'annulee'].includes(facture.statut)) return;
@@ -47,13 +49,23 @@ async function recomputeFacture(campingId, factureId) {
 }
 
 // Répartit automatiquement un montant sur les factures impayées d'un résident (plus anciennes d'abord).
-async function autoAffectations(campingId, residentId, montant) {
+async function autoAffectations(campingId, residentId, montant, dateReglement = null) {
   const { data: factures } = await supabase.from('factures')
     .select('id,total_ttc,montant_regle').eq('camping_id', campingId).eq('resident_id', residentId)
     .in('statut', ['emise', 'partielle', 'en_retard']).order('date_emission', { ascending: true });
 
   let reste = Math.round(Number(montant) * 100) / 100;
   const aff = [];
+  // Une reprise débitrice (solde d'avant Locamp) est la dette la plus ancienne :
+  // elle est remboursée en premier.
+  const { reprise, reste: resteRep } = await resteReprise(campingId, residentId);
+  // Un paiement daté d'avant l'arrêté du solde repris y est déjà compté : il ne le rembourse pas.
+  const apresArrete = !dateReglement || String(dateReglement).slice(0, 10) > String(reprise && reprise.date_reprise);
+  if (reprise && resteRep > 0 && reste > 0 && apresArrete) {
+    const m = Math.min(reste, resteRep);
+    aff.push({ reprise_id: reprise.id, montant: Math.round(m * 100) / 100 });
+    reste = Math.round((reste - m) * 100) / 100;
+  }
   for (const f of (factures || [])) {
     if (reste <= 0) break;
     const du = Math.round((Number(f.total_ttc) - Number(f.montant_regle)) * 100) / 100;

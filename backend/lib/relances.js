@@ -1,6 +1,7 @@
 const { supabase } = require('./supabase');
 const { sendEmail } = require('./email');
 const { creerNotifsStaff } = require('./notifications');
+const { lireReprises, regleParReprise } = require('./reprise');
 
 function joursRetard(dateEmission, delai) {
   const ech = new Date(dateEmission);
@@ -31,10 +32,25 @@ async function listImpayes(campingId, range) {
     credit[g.resident_id] = r2((credit[g.resident_id] || 0) + Math.max(0, Number(g.montant || 0) - aff));
   });
 
+  // Soldes de reprise (d'avant Locamp) : un solde créditeur est une avance,
+  // un solde débiteur une dette — la plus ancienne, lue avant les factures.
+  const reprises = await lireReprises(campingId);
+  const regleRep = regleParReprise(regs);
+  const dettesReprise = [];
+  for (const rep of reprises.values()) {
+    if (rep.montant < 0) { credit[rep.resident_id] = r2((credit[rep.resident_id] || 0) - rep.montant); continue; }
+    if (range && range.debut && range.fin && !(rep.date_reprise >= range.debut && rep.date_reprise <= range.fin)) continue;
+    const reste = r2(rep.montant - (regleRep.get(rep.id) || 0));
+    if (reste > 0.004) {
+      dettesReprise.push({ id: rep.id, numero: 'Reprise de solde', resident_id: rep.resident_id,
+        total_ttc: rep.montant, montant_regle: r2(rep.montant - reste), date_emission: rep.date_reprise, reprise: true });
+    }
+  }
+
   const impayes = [];
   const aging = { a_echoir: 0, j0_30: 0, j31_60: 0, j61_90: 0, j90_plus: 0 };
   // Plus anciennes d'abord : le crédit absorbe les factures dans le bon ordre.
-  const facts = (factures || []).slice().sort((a, b) => String(a.date_emission).localeCompare(String(b.date_emission)));
+  const facts = [...dettesReprise, ...(factures || [])].sort((a, b) => String(a.date_emission).localeCompare(String(b.date_emission)));
   for (const f of facts) {
     let reste = r2(Number(f.total_ttc) - Number(f.montant_regle));
     if (reste <= 0) continue;
@@ -46,7 +62,9 @@ async function listImpayes(campingId, range) {
     }
     if (reste <= 0) continue;
     const jr = joursRetard(f.date_emission, delai);
-    impayes.push({ id: f.id, numero: f.numero, resident_id: f.resident_id, reste, jours_retard: jr, en_retard: jr > 0 });
+    const ligne = { id: f.id, numero: f.numero, resident_id: f.resident_id, reste, jours_retard: jr, en_retard: jr > 0 };
+    if (f.reprise) { ligne.reprise = true; ligne.date_emission = f.date_emission; }
+    impayes.push(ligne);
     if (jr <= 0) aging.a_echoir += reste;
     else if (jr <= 30) aging.j0_30 += reste;
     else if (jr <= 60) aging.j31_60 += reste;
@@ -63,7 +81,8 @@ async function runRelances(campingId, { cooldownJours = 1 } = {}) {
   const { impayes } = await listImpayes(campingId);
   const res = { impayes: impayes.length, envoyees: 0, ignorees: 0, erreurs: 0 };
   for (const f of impayes) {
-    if (f.jours_retard <= 0) { res.ignorees++; continue; }
+    // Un solde repris (d'avant Locamp) n'a pas de facture dans Locamp : pas de relance automatique.
+    if (f.reprise || f.jours_retard <= 0) { res.ignorees++; continue; }
     const { data: prev } = await supabase.from('relances').select('created_at')
       .eq('camping_id', campingId).eq('facture_id', f.id)
       .order('created_at', { ascending: false });

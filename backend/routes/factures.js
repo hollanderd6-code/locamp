@@ -62,9 +62,12 @@ router.get('/rapprochement', async (req, res) => {
     for (const g of (regs || [])) {
       if (du && String(g.date_reglement) < du) continue;
       if (au && String(g.date_reglement) > au) continue;
-      const affecte = (g.affectations || []).reduce((s, a) => s + Number((a && a.montant) || 0), 0);
+      // La part imputée sur un solde de reprise (d'avant Locamp) n'est rattachée à
+      // aucune facture de cette liste : on la montre ici, signalée, pour ne rien perdre.
+      const affecte = (g.affectations || []).reduce((s, a) => s + (a && a.facture_id ? Number(a.montant || 0) : 0), 0);
+      const surReprise = r2((g.affectations || []).reduce((s, a) => s + (a && a.reprise_id ? Number(a.montant || 0) : 0), 0));
       const reste = r2(Number(g.montant || 0) - affecte);
-      if (reste > 0.005) nonAffectesRaw.push({ ...g, affecte: r2(affecte), reste });
+      if (reste > 0.005) nonAffectesRaw.push({ ...g, affecte: r2(affecte), reste, sur_reprise: surReprise });
     }
 
     // Résidents : ceux des factures + ceux des règlements non affectés.
@@ -93,7 +96,8 @@ router.get('/rapprochement', async (req, res) => {
 
     const non_affectes = nonAffectesRaw
       .map((g) => ({
-        client: nomClient(g.resident_id), mode: lib[g.mode] || g.mode, reference: g.reference || null,
+        client: nomClient(g.resident_id), mode: lib[g.mode] || g.mode,
+        reference: [g.reference, g.sur_reprise > 0 ? `dont ${g.sur_reprise.toFixed(2).replace('.', ',')} € sur solde repris` : null].filter(Boolean).join(' — ') || null,
         date_reglement: g.date_reglement, montant: r2(g.montant), affecte: g.affecte, reste: g.reste,
       }))
       .sort((a, b) => String(a.date_reglement).localeCompare(String(b.date_reglement)));
