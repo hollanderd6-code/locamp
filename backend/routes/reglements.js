@@ -3,6 +3,7 @@ const { supabase } = require('../lib/supabase');
 const { writeAudit } = require('../lib/audit');
 const { inscrireReglement, chainageEnBase, jourParis } = require('../lib/fiscal');
 const { recomputeFacture, autoAffectations } = require('../lib/paiement');
+const { resteReprise } = require('../lib/reprise');
 const { getStripe } = require('../lib/stripe');
 const { auth, campingScope, requireRole, requirePerm } = require('../middleware/auth');
 
@@ -142,8 +143,23 @@ router.post('/', requirePerm('encaisser'), async (req, res) => {
 
     const autoMode = !Array.isArray(req.body.affectations);
     let affectations = autoMode ? null : req.body.affectations;
-    if (!affectations && resident_id) affectations = await autoAffectations(req.activeCampingId, resident_id, m);
+    if (!affectations && resident_id) affectations = await autoAffectations(req.activeCampingId, resident_id, m, date_reglement || jourParis());
     affectations = affectations || [];
+    // Imputation explicite sur un solde de reprise : il doit être celui de ce
+    // résident, et l'on n'impute jamais plus que ce qu'il en reste.
+    if (!autoMode && affectations.some((a) => a && a.reprise_id)) {
+      const { reprise, reste } = resident_id ? await resteReprise(req.activeCampingId, resident_id) : {};
+      for (const a of affectations) {
+        if (!a || !a.reprise_id) continue;
+        if (!reprise || a.reprise_id !== reprise.id) return res.status(400).json({ error: 'Solde repris introuvable pour ce résident.' });
+        if (String(date_reglement || jourParis()).slice(0, 10) <= String(reprise.date_reprise)) {
+          return res.status(400).json({ error: 'Ce paiement est daté d\u2019avant l\u2019arrêté du solde repris : il y est déjà compté.' });
+        }
+        if (Number(a.montant) > reste + 0.004) {
+          return res.status(400).json({ error: `Il reste ${reste.toFixed(2).replace('.', ',')} € à régler sur le solde repris.` });
+        }
+      }
+    }
 
     // Un moyen remisable (chèque, ANCV…) entre dans le circuit des remises : statut « reçu ».
     const remisable = moyen ? !!moyen.remisable : mode === 'cheque';

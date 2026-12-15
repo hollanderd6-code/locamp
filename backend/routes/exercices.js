@@ -2,6 +2,7 @@ const express = require('express');
 const PDFDocument = require('pdfkit');
 const { supabase } = require('../lib/supabase');
 const { writeAudit } = require('../lib/audit');
+const { lireReprises } = require('../lib/reprise');
 const { exStart, exLabel, exBornes } = require('../lib/releve');
 const { auth, campingScope, requirePerm } = require('../middleware/auth');
 
@@ -48,6 +49,18 @@ async function soldesExercice(campingId, annee, dm) {
     const a = acc(g.resident_id);
     if (ex < annee) a.sumPrev = r2(a.sumPrev - Number(g.montant || 0));
     else if (ex === annee) a.regleEx = r2(a.regleEx + Number(g.montant || 0));
+  }
+
+  // Soldes de reprise (d'avant Locamp) : même traitement que dans le relevé de
+  // compte — un débit (débiteur) ou un crédit (créditeur) à sa date.
+  for (const rep of (await lireReprises(campingId)).values()) {
+    const ex = exStart(rep.date_reprise, dm);
+    const a = acc(rep.resident_id);
+    if (ex < annee) a.sumPrev = r2(a.sumPrev + rep.montant);
+    else if (ex === annee) {
+      if (rep.montant > 0) a.factEx = r2(a.factEx + rep.montant);
+      else a.regleEx = r2(a.regleEx - rep.montant);
+    }
   }
 
   const lignes = [];

@@ -3,6 +3,8 @@ const { supabase } = require('../lib/supabase');
 const { writeAudit } = require('../lib/audit');
 const { envoyerActivation } = require('../lib/portail-auth');
 const { buildReleve } = require('../lib/releve');
+const { lireReprises, regleParReprise } = require('../lib/reprise');
+const { exStart } = require('../lib/releve');
 const { buildRelevePdf } = require('../lib/pdf');
 const { auth, campingScope, requireRole } = require('../middleware/auth');
 
@@ -99,6 +101,8 @@ router.get('/', async (req, res) => {
         soldeMap[g.resident_id] = (soldeMap[g.resident_id] || 0) - Number(g.montant || 0);
       });
     }
+    // Solde de reprise (d'avant Locamp) : débiteur (+) ou créditeur (−).
+    for (const [rid, rep] of await lireReprises(cid, ids)) soldeMap[rid] = (soldeMap[rid] || 0) + rep.montant;
     residents.forEach((r) => { r.solde = r2(soldeMap[r.id] || 0); });
 
     // Conformité contrat : contrat de référence par résident (hors annulés) —
@@ -124,6 +128,46 @@ router.get('/', async (req, res) => {
 });
 
 // GET /api/residents/:id  (vue 360 : résident + emplacement + documents)
+// GET /api/residents/prochain-compte -> numéro que recevrait un nouveau résident
+// (aperçu : la séquence n'avance pas, le numéro est réservé à l'enregistrement).
+router.get('/prochain-compte', requireRole('admin', 'gestionnaire'), async (req, res) => {
+  try {
+    const cid = req.activeCampingId;
+    const [{ data: camp }, { data: cpt }] = await Promise.all([
+      supabase.from('campings').select('parametres').eq('id', cid).maybeSingle(),
+      supabase.from('compteurs').select('valeur').eq('camping_id', cid).eq('cle', 'compte_client').maybeSingle()
+        .then((r) => r, () => ({ data: null })),
+    ]);
+    const cc = (camp?.parametres || {}).comptabilite || {};
+    const racine = String(cc.racine_client || '411').replace(/[^0-9A-Za-z]/g, '');
+    const lng = Math.min(Math.max(Number(cc.longueur_seq_client || 5), 2), 8);
+    let seq = Number(cpt?.valeur || 0) + 1;
+    let compte = racine + String(seq).padStart(lng, '0');
+    for (let i = 0; i < 500 && await titulaireCompte(cid, compte); i++) {
+      seq++; compte = racine + String(seq).padStart(lng, '0');
+    }
+    res.json({ compte });
+  } catch (e) { console.error('[residents:prochain-compte]', e.message); res.status(500).json({ error: 'Erreur serveur' }); }
+});
+
+// GET /api/residents/compte-libre?compte=&sauf=  -> contrôle immédiat dans le formulaire
+router.get('/compte-libre', requireRole('admin', 'gestionnaire'), async (req, res) => {
+  try {
+    const r = await compteSaisi(req.activeCampingId, req.query.compte, req.query.sauf || null);
+    res.json(r.erreur ? { libre: false, error: r.erreur } : { libre: true, compte: r.compte });
+  } catch (e) { console.error('[residents:compte-libre]', e.message); res.status(500).json({ error: 'Erreur serveur' }); }
+});
+
+// GET /api/residents/reprises -> soldes de reprise du camping (écran de saisie groupée)
+router.get('/reprises', requireRole('admin', 'gestionnaire', 'comptabilite'), async (req, res) => {
+  try {
+    const reps = await lireReprises(req.activeCampingId);
+    const { data: regs } = await supabase.from('reglements').select('affectations').eq('camping_id', req.activeCampingId);
+    const regle = regleParReprise(regs);
+    res.json({ reprises: [...reps.values()].map((r) => ({ ...r, regle: regle.get(r.id) || 0 })) });
+  } catch (e) { console.error('[residents:reprises]', e.message); res.status(500).json({ error: 'Erreur serveur' }); }
+});
+
 router.get('/:id', async (req, res) => {
   try {
     const { data: resident, error } = await supabase.from('residents').select('*')
@@ -143,7 +187,8 @@ router.get('/:id', async (req, res) => {
       .eq('camping_id', req.activeCampingId).eq('resident_id', resident.id)
       .order('created_at', { ascending: false });
 
-    res.json({ resident: sansSecret(resident), emplacement, documents: documents || [] });
+    const reprise = (await lireReprises(req.activeCampingId, [resident.id])).get(resident.id) || null;
+    res.json({ resident: sansSecret(resident), emplacement, documents: documents || [], reprise });
   } catch (e) {
     console.error('[residents:get]', e.message);
     res.status(500).json({ error: 'Erreur serveur' });
@@ -152,15 +197,44 @@ router.get('/:id', async (req, res) => {
 
 // POST /api/residents  (admin, gestionnaire)
 // Génère le prochain compte auxiliaire client : racine + séquence paddée (ex. 411 + 00001)
+// Un numéro saisi à la main (repris de l'ancien logiciel ou du comptable)
+// peut se trouver sur le chemin de la séquence : on saute les numéros pris.
 async function nextCompteClient(campingId) {
   const { data: camp } = await supabase.from('campings').select('parametres').eq('id', campingId).maybeSingle();
   const cc = (camp?.parametres || {}).comptabilite || {};
   const racine = String(cc.racine_client || '411').replace(/[^0-9A-Za-z]/g, '');
   const lng = Math.min(Math.max(Number(cc.longueur_seq_client || 5), 2), 8);
-  const { data: seqData, error } = await supabase.rpc('next_compteur', { p_camping: campingId, p_cle: 'compte_client' });
-  if (error) throw error;
-  const seq = Array.isArray(seqData) ? seqData[0] : seqData;
-  return racine + String(seq).padStart(lng, '0');
+  for (let essai = 0; essai < 500; essai++) {
+    const { data: seqData, error } = await supabase.rpc('next_compteur', { p_camping: campingId, p_cle: 'compte_client' });
+    if (error) throw error;
+    const seq = Array.isArray(seqData) ? seqData[0] : seqData;
+    const compte = racine + String(seq).padStart(lng, '0');
+    if (!(await titulaireCompte(campingId, compte))) return compte;
+  }
+  throw new Error('aucun numéro de compte libre');
+}
+
+// Le résident qui porte déjà ce numéro de compte (hors `saufId`), ou null.
+async function titulaireCompte(campingId, compte, saufId = null) {
+  let q = supabase.from('residents').select('id,nom,prenom').eq('camping_id', campingId).eq('compte_comptable', compte);
+  if (saufId) q = q.neq('id', saufId);
+  const { data } = await q.limit(1);
+  return (data && data[0]) || null;
+}
+
+// Contrôle d'un numéro de compte saisi à la main. Renvoie { compte } ou { erreur, status }.
+async function compteSaisi(campingId, brut, saufId = null) {
+  const compte = String(brut == null ? '' : brut).replace(/\s+/g, '').toUpperCase();
+  if (!compte) return { compte: null };
+  if (!/^[0-9A-Z]{3,20}$/.test(compte)) {
+    return { status: 400, erreur: 'Le numéro de compte ne peut contenir que des chiffres et des lettres (3 à 20 caractères, sans espace).' };
+  }
+  const pris = await titulaireCompte(campingId, compte, saufId);
+  if (pris) {
+    const nom = `${pris.prenom ? pris.prenom + ' ' : ''}${pris.nom || ''}`.trim();
+    return { status: 409, erreur: `Le compte ${compte} est déjà utilisé par ${nom}.` };
+  }
+  return { compte };
 }
 
 router.post('/', requireRole('admin', 'gestionnaire'), async (req, res) => {
@@ -170,10 +244,16 @@ router.post('/', requireRole('admin', 'gestionnaire'), async (req, res) => {
     const errC = erreurContact(body);
     if (errC) return res.status(400).json({ error: errC });
     body.camping_id = req.activeCampingId;
-    try { body.compte_comptable = await nextCompteClient(req.activeCampingId); }
-    catch (e) { console.error('[residents:compte]', e.message); } // non bloquant (colonne absente, etc.)
+    const saisi = await compteSaisi(req.activeCampingId, (req.body || {}).compte_comptable);
+    if (saisi.erreur) return res.status(saisi.status).json({ error: saisi.erreur });
+    if (saisi.compte) body.compte_comptable = saisi.compte;
+    else {
+      try { body.compte_comptable = await nextCompteClient(req.activeCampingId); }
+      catch (e) { console.error('[residents:compte]', e.message); } // non bloquant (colonne absente, etc.)
+    }
 
     const { data, error } = await supabase.from('residents').insert(body).select().single();
+    if (error && error.code === '23505') return res.status(409).json({ error: 'Ce numéro de compte client vient d\u2019être attribué à un autre résident. Réessayez.' });
     if (error) throw error;
 
     await reconcileStatut(req.activeCampingId, data.emplacement_id);
@@ -197,6 +277,12 @@ router.put('/:id', requireRole('admin', 'gestionnaire'), async (req, res) => {
     if (!avant) return res.status(404).json({ error: 'Résident introuvable' });
 
     const patch = pick(req.body || {}, RES_FIELDS);
+    // Numéro de compte client : modifiable, jamais vidé, jamais en double.
+    if (req.body && 'compte_comptable' in req.body) {
+      const saisi = await compteSaisi(req.activeCampingId, req.body.compte_comptable, avant.id);
+      if (saisi.erreur) return res.status(saisi.status).json({ error: saisi.erreur });
+      if (saisi.compte && saisi.compte !== avant.compte_comptable) patch.compte_comptable = saisi.compte;
+    }
     // On ne contrôle que si la modification touche au contact : une mise à
     // jour d'un autre champ ne doit pas bloquer une ancienne fiche incomplète.
     if ('email' in patch || 'telephone' in patch) {
@@ -205,6 +291,7 @@ router.put('/:id', requireRole('admin', 'gestionnaire'), async (req, res) => {
     }
     const { data, error } = await supabase.from('residents').update(patch)
       .eq('camping_id', req.activeCampingId).eq('id', req.params.id).select().single();
+    if (error && error.code === '23505') return res.status(409).json({ error: 'Ce numéro de compte client est déjà utilisé par un autre résident.' });
     if (error) throw error;
 
     if ('emplacement_id' in patch && patch.emplacement_id !== avant.emplacement_id) {
@@ -239,6 +326,76 @@ router.post('/attribuer-comptes', requireRole('admin'), async (req, res) => {
     await writeAudit(req, { action: 'attribuer_comptes', entite: 'residents', apres: { attribues } });
     res.json({ attribues, restants: (sans || []).length - attribues });
   } catch (e) { console.error('[residents:attribuer]', e.message); res.status(500).json({ error: 'Erreur serveur' }); }
+});
+
+// PUT /api/residents/:id/reprise  { montant, sens: 'debiteur'|'crediteur', date_reprise, libelle? }  (admin)
+// Solde du résident au démarrage sur Locamp (ancien logiciel, cahier). Montant 0 : la reprise est retirée.
+// Ce n'est pas une facture : rien ne part au journal fiscal ni en chiffre d'affaires.
+router.put('/:id/reprise', requireRole('admin'), async (req, res) => {
+  try {
+    const cid = req.activeCampingId;
+    const b = req.body || {};
+    const { data: resident } = await supabase.from('residents').select('id,nom,prenom')
+      .eq('camping_id', cid).eq('id', req.params.id).maybeSingle();
+    if (!resident) return res.status(404).json({ error: 'Résident introuvable' });
+
+    const brut = Math.round(Number(String(b.montant ?? '').replace(',', '.')) * 100) / 100;
+    if (!Number.isFinite(brut) || brut < 0) return res.status(400).json({ error: 'Indiquez un montant positif (ou 0 pour retirer le solde repris).' });
+    if (brut > 0 && !['debiteur', 'crediteur'].includes(b.sens)) {
+      return res.status(400).json({ error: 'Précisez si le solde est débiteur (le résident doit) ou créditeur (avance du résident).' });
+    }
+    const montant = b.sens === 'crediteur' ? -brut : brut;
+    const date = String(b.date_reprise || '').slice(0, 10);
+    if (brut > 0 && !/^\d{4}-\d{2}-\d{2}$/.test(date)) return res.status(400).json({ error: 'Date de reprise invalide.' });
+
+    const avant = (await lireReprises(cid, [resident.id])).get(resident.id) || null;
+
+    // Un exercice clôturé est scellé : on ne change plus ce qui l'alimente.
+    const dm = await (async () => {
+      const { data } = await supabase.from('campings').select('parametres').eq('id', cid).maybeSingle();
+      return Math.min(Math.max(Number((data?.parametres || {}).exercice_debut_mois || 1), 1), 12);
+    })();
+    const exos = [avant && avant.date_reprise, brut > 0 && date].filter(Boolean).map((d) => exStart(d, dm));
+    if (exos.length) {
+      const { data: clos } = await supabase.from('cloture_soldes').select('exercice')
+        .eq('camping_id', cid).gte('exercice', Math.min(...exos)).limit(1)
+        .then((r) => r, () => ({ data: [] }));
+      if (clos && clos.length) {
+        return res.status(409).json({ error: `L'exercice ${clos[0].exercice} est clôturé : le solde repris ne peut plus être modifié.` });
+      }
+    }
+
+    // Les règlements déjà imputés sur la reprise : on n'en retire pas plus que ce qui reste.
+    const { data: regs } = await supabase.from('reglements').select('affectations')
+      .eq('camping_id', cid).eq('resident_id', resident.id);
+    const dejaRegle = avant ? (regleParReprise(regs).get(avant.id) || 0) : 0;
+
+    let apres = null;
+    if (brut === 0) {
+      if (avant) {
+        const { error } = await supabase.from('soldes_reprise').delete().eq('id', avant.id);
+        if (error) throw error;
+      }
+    } else {
+      const ligne = { montant, date_reprise: date, libelle: String(b.libelle || '').trim().slice(0, 120) || null };
+      const q = avant
+        ? supabase.from('soldes_reprise').update(ligne).eq('id', avant.id)
+        : supabase.from('soldes_reprise').insert({ ...ligne, camping_id: cid, resident_id: resident.id, created_by: req.user.uid });
+      const { data, error } = await q.select().single();
+      if (error) throw error;
+      apres = data;
+    }
+
+    // Les imputations des règlements suivent le nouveau montant : on remet l'imputation
+    // du résident à plat (les montants encaissés ne bougent pas, rien de fiscal n'est touché).
+    if (dejaRegle > 0 || (montant > 0 && (regs || []).length)) {
+      await require('../lib/lettrage').relettrerResident(cid, resident.id);
+    }
+
+    await writeAudit(req, { action: avant ? (apres ? 'update' : 'delete') : 'create', entite: 'soldes_reprise',
+      entite_id: resident.id, avant, apres });
+    res.json({ reprise: apres });
+  } catch (e) { console.error('[residents:reprise]', e.message); res.status(500).json({ error: 'Erreur serveur' }); }
 });
 
 // GET /api/residents/:id/releve?annee=  -> relevé de compte (grand livre auxiliaire)
