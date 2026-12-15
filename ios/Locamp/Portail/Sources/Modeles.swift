@@ -48,6 +48,14 @@ struct Moi: Decodable {
     let emplacement: Emplacement?
     let camping: Camping
     let paiement_en_ligne: Bool?
+    /// Solde d'avant Locamp (absent s'il n'y en a pas) : reste dû ou avance.
+    let solde_repris: SoldeRepris?
+}
+
+struct SoldeRepris: Decodable, Hashable {
+    let date_reprise: String?
+    let reste: Nombre
+    let avance: Nombre
 }
 
 struct Facture: Decodable, Identifiable, Hashable {

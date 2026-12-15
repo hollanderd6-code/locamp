@@ -259,17 +259,23 @@ async function chargerEspace() {
   }
 
   // hero solde = somme des restes dus + retard le plus ancien
+  // + solde repris d'avant Locamp : reste dû (débiteur) ou avance (créditeur).
+  const rep = moi.solde_repris || { reste: 0, avance: 0 };
   const dues = factures.filter((f) => !['avoir', 'annulee'].includes(f.statut) && f.reste > 0.004);
-  const du = dues.reduce((s, f) => s + f.reste, 0);
+  const duFactures = dues.reduce((s, f) => s + f.reste, 0);
+  const du = Math.max(0, Math.round((duFactures + rep.reste - rep.avance) * 100) / 100);
+  const avanceRestante = Math.max(0, Math.round((rep.avance - duFactures - rep.reste) * 100) / 100);
   const maxRetard = Math.max(0, ...dues.map((f) => f.jours_retard || 0));
+  const nbDus = (rep.reste > 0.004 ? 'Solde antérieur' + (dues.length ? ' + ' : '') : '')
+    + (dues.length ? `${dues.length} facture${dues.length > 1 ? 's' : ''}` : '') + ' à régler';
   $('#hero-solde').innerHTML = `
     <div class="solde ${du > 0.004 ? 'du' : 'ok'}">
       <div class="solde-lib">${du > 0.004 ? 'Reste à régler' : 'Votre situation'}</div>
       <div class="solde-montant">${du > 0.004 ? eur(du) : 'À jour'}</div>
       <div class="solde-sous">${du > 0.004
-    ? (maxRetard > 0 ? `En retard de ${maxRetard} jour${maxRetard > 1 ? 's' : ''}` : `${dues.length} facture${dues.length > 1 ? 's' : ''} à régler`)
-    : 'Aucun paiement en attente. Merci !'}</div>
-      ${du > 0.004 && window._payok ? `<button class="btn solde-cta" onclick="payerPlusAncienne()">Payer en ligne</button>
+    ? (maxRetard > 0 ? `En retard de ${maxRetard} jour${maxRetard > 1 ? 's' : ''}` : nbDus)
+    : (avanceRestante > 0.004 ? `Avance en votre faveur : ${eur(avanceRestante)}` : 'Aucun paiement en attente. Merci !')}</div>
+      ${du > 0.004 && dues.length && window._payok ? `<button class="btn solde-cta" onclick="payerPlusAncienne()">Payer en ligne</button>
         <div class="solde-note">Carte bancaire · paiement sécurisé</div>` : ''}
     </div>
     <div class="raccourcis">
@@ -311,7 +317,14 @@ async function chargerEspace() {
     if (f.jours_retard > 0) return { cls: 'rouge', txt: `En retard · ${f.jours_retard} j` };
     return { cls: 'ambre', txt: f.date_echeance ? `À payer avant le ${dfr(f.date_echeance)}` : 'À payer' };
   };
-  $('#liste-factures').innerHTML = factures.length ? factures.map((f) => {
+  // Le solde repris n'est pas une facture : une ligne à part, sans PDF ni paiement en ligne.
+  const ligneRepris = (rep.reste > 0.004 || rep.avance > 0.004) ? `
+    <article class="fac">
+      <div class="fac-l1"><div><h3>Solde antérieur</h3><div class="l2">Repris de votre compte au ${dfr(rep.date_reprise)}</div></div>
+        <span class="m">${eur(rep.reste > 0.004 ? rep.reste : rep.avance)}</span></div>
+      <div class="fac-l2"><span class="etiq ${rep.reste > 0.004 ? 'ambre' : 'vert'}">${rep.reste > 0.004 ? 'À régler auprès du camping' : 'Avance en votre faveur'}</span></div>
+    </article>` : '';
+  $('#liste-factures').innerHTML = ligneRepris + (factures.length ? factures.map((f) => {
     const e = etatFacture(f);
     const payable = window._payok && f.reste > 0.004 && !['avoir', 'annulee'].includes(f.statut);
     return `
@@ -324,7 +337,7 @@ async function chargerEspace() {
           ${payable ? `<button class="btn btn-primary btn-sm" onclick="payer('${f.id}')">Payer ${eur(f.reste)}</button>` : ''}
         </div></div>
     </article>`;
-  }).join('') : '<p class="note">Aucune facture pour le moment.</p>';
+  }).join('') : (ligneRepris ? '' : '<p class="note">Aucune facture pour le moment.</p>'));
 
   // documents
   $('#liste-docs').innerHTML = documents.length ? documents.map((d) => `

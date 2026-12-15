@@ -144,10 +144,16 @@ private struct CarteSolde: View {
     }
 
     private var detail: String {
-        if espace.totalDu <= 0.004 { return "Aucun paiement en attente. Merci !" }
+        if espace.totalDu <= 0.004 {
+            if espace.avanceRestante > 0.004 { return "Avance en votre faveur : \(Format.euros(espace.avanceRestante))" }
+            return "Aucun paiement en attente. Merci !"
+        }
         if espace.retardMax > 0 { return "En retard de \(espace.retardMax) jour\(espace.retardMax > 1 ? "s" : "")" }
         let n = espace.dues.count
-        return "\(n) facture\(n > 1 ? "s" : "") à régler"
+        var bouts: [String] = []
+        if espace.resteRepris > 0.004 { bouts.append("Solde antérieur") }
+        if n > 0 { bouts.append("\(n) facture\(n > 1 ? "s" : "")") }
+        return bouts.joined(separator: " + ") + " à régler"
     }
 
     @Environment(\.openURL) private var ouvrir

@@ -3,6 +3,7 @@ const jwt = require('jsonwebtoken');
 const multer = require('multer');
 const crypto = require('crypto');
 const { supabase } = require('../lib/supabase');
+const { resteReprise } = require('../lib/reprise');
 const { sendEmail } = require('../lib/email');
 const { checkoutFacture } = require('../lib/stripe');
 const { genererPdfFacture } = require('../lib/facturation');
@@ -154,8 +155,19 @@ router.get('/moi', async (req, res) => {
       const { data } = await supabase.from('emplacements').select('numero,secteur,type').eq('id', resident.emplacement_id).maybeSingle();
       emplacement = data || null;
     }
+    // Solde repris d'avant Locamp : ce qu'il reste à régler (débiteur) ou l'avance (créditeur).
+    // Les applis l'ajoutent au total des factures ; un champ absent = rien à reprendre.
+    let solde_repris = null;
+    const { reprise, reste } = await resteReprise(req.resident.camping_id, resident.id);
+    if (reprise) {
+      solde_repris = {
+        date_reprise: reprise.date_reprise,
+        reste: reprise.montant > 0 ? reste : 0,
+        avance: reprise.montant < 0 ? Math.round(-reprise.montant * 100) / 100 : 0,
+      };
+    }
     res.json({
-      resident, emplacement,
+      resident, emplacement, solde_repris,
       camping: { nom: camping?.nom || camping?.raison_sociale || 'Votre camping' },
       paiement_en_ligne: !!process.env.STRIPE_SECRET_KEY,
       delai_paiement: Number(camping?.parametres?.facturation?.delai_paiement ?? 30),
