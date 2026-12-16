@@ -199,11 +199,14 @@ struct NotificationsGestionView: View {
                             _ = try? await ClientAPI.partage.requete("/api/notifications/\(n.id)/lu", methode: "POST", as: ClientAPI.Vide.self)
                             pont.rafraichirBadges()
                         }
+                        let d = Configuration.ecran(pourNotification: n.type, entite: n.entite)
                         fermer()
-                        switch n.type {
-                        case "nouveau_message": pont.naviguer("messagerie")
-                        case "paiement_recu", "relance": pont.naviguer("impayes")
-                        default: if n.entite == "facture" { pont.naviguer("factures") }
+                        // L'ecran s'ouvre une fois la feuille fermee : change
+                        // pendant sa fermeture, il etait perdu. Le Pont est
+                        // partage, il ne depend pas de cette vue.
+                        if let d {
+                            let p = pont
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { p.naviguer(d) }
                         }
                     } label: {
                         HStack(alignment: .top, spacing: 12) {
@@ -227,6 +230,9 @@ struct NotificationsGestionView: View {
             .toolbarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Fermer", systemImage: "xmark") { fermer() } }
+                ToolbarItem(placement: .primaryAction) {
+                    NavigationLink { HorairesNotificationsView() } label: { Label("Horaires", systemImage: "moon.zzz") }
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Tout lu", systemImage: "checkmark.circle") {
                         Task {
@@ -235,6 +241,8 @@ struct NotificationsGestionView: View {
                             await source.rafraichir()
                         }
                     }
+                    // Grise quand tout est deja lu : sinon le bouton semblait ne rien faire.
+                    .disabled(!(source.etat.valeur?.contains { !$0.lu } ?? false))
                 }
             }
             .charger(source)

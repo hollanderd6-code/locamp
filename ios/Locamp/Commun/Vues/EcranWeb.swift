@@ -129,6 +129,7 @@ struct MenuCompte: View {
             }
             Divider()
             if Configuration.motDePasse {
+                Button("Horaires des notifications", systemImage: "moon.zzz") { pont.horairesNotifications() }
                 Button("Changer mon mot de passe", systemImage: "key") { pont.changerMotDePasse() }
             }
             Button("Se déconnecter", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {

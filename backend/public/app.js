@@ -7599,6 +7599,11 @@ boot();
     if (n.type === 'nouveau_message' && rid && typeof window.ouvrirConversation === 'function') { window.ouvrirConversation(rid); return; }
     if ((n.entite === 'facture' || n.type === 'relance' || n.type === 'paiement_recu') && rid) { location.hash = '#/residents/' + rid; return; }
     if (n.type === 'relance') { location.hash = '#/impayes'; return; }
+    // Les autres : l'écran du message ou du stock, sinon le lien de la notification.
+    const ecrans = { nouveau_message: '#/messagerie', message_equipe: '#/mes-messages',
+      message_salarie: '#/equipe-messages', stock_bas: '#/stock', paiement_recu: '#/impayes' };
+    const cible = ecrans[n.type] || n.lien || (n.entite === 'facture' ? '#/factures' : null);
+    if (cible && location.hash !== cible) location.hash = cible;
   }
 
   window.addEventListener('hashchange', () => { build(); majCompteur(); });

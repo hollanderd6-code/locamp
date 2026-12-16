@@ -215,7 +215,11 @@
   const obs = new MutationObserver(() => {
     if (planifie) return;
     planifie = true;
-    requestAnimationFrame(() => { planifie = false; publierSession(); publier(); });
+    // Page cachee derriere un ecran natif : requestAnimationFrame ne part
+    // pas, le minuteur prend le relais.
+    const go = () => { if (!planifie) return; planifie = false; publierSession(); publier(); };
+    requestAnimationFrame(go);
+    setTimeout(go, 150);
   });
   obs.observe(document.body, {
     childList: true, subtree: true,

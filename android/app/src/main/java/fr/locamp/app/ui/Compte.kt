@@ -18,6 +18,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
@@ -129,6 +130,12 @@ fun FeuilleCompte(etat: EtatWeb, fermer: () -> Unit) {
                 )
             }
             if (Configuration.MOT_DE_PASSE) {
+                ListItem(
+                    modifier = Modifier.clickable { fermer(); Pont.horairesNotifications() },
+                    leadingContent = { Icon(Icons.Filled.Bedtime, null) },
+                    headlineContent = { Text("Horaires des notifications") },
+                    colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                )
                 ListItem(
                     modifier = Modifier.clickable { fermer(); Pont.changerMotDePasse() },
                     leadingContent = { Icon(Icons.Filled.Lock, null) },

@@ -34,6 +34,8 @@ final class Pont: NSObject {
     var dialogue: DialogueWeb?
     var toast: ToastWeb?
     var fenetre: FenetreWeb?
+    /// Feuille « Horaires des notifications » ouverte.
+    var horairesOuverts = false
 
     /// Dernier ecran vu dans chaque onglet : revenir sur « Facturation »
     /// rouvre « Reglements » si c'est la qu'on etait.
@@ -100,6 +102,10 @@ final class Pont: NSObject {
         // Les marges sont donnees au site en CSS (--natif-haut / --natif-bas) :
         // le contenu defile SOUS les barres de verre, sans double decalage.
         wv.scrollView.contentInsetAdjustmentBehavior = .never
+        // Les marges du site (appliquerMarges) contiennent deja les bords de
+        // l'ecran : iOS les ajoutait une seconde fois a la barre de defilement,
+        // qui apparaissait au milieu de la page (paysage, barre laterale).
+        wv.scrollView.automaticallyAdjustsScrollIndicatorInsets = false
         wv.scrollView.keyboardDismissMode = .interactive
 
         let rafraichir = UIRefreshControl()
@@ -161,7 +167,19 @@ final class Pont: NSObject {
         webView.evaluateJavaScript(js, completionHandler: nil)
     }
 
-    func naviguer(_ ecran: String) { appeler("naviguer", "#/" + ecran) }
+    func naviguer(_ ecran: String) {
+        // L'onglet (ou l'ecran de « Plus ») est choisi tout de suite : sans
+        // cela on attendait l'etat du site, que la page cachee derriere un
+        // ecran natif n'envoyait pas (notification touchee depuis l'Accueil).
+        let id = ecran.split(separator: "/").first.map(String.init) ?? ecran
+        if let o = Configuration.onglets.first(where: { $0.groupes.contains(id) }) {
+            if onglet != o { onglet = o }
+        } else if let e = Configuration.ecransPlus.first(where: { $0.id == id }) {
+            if onglet != .plus { onglet = .plus }
+            if cheminPlus.last != e { cheminPlus = [e] }
+        }
+        appeler("naviguer", "#/" + ecran)
+    }
     func action(_ a: EtatWeb.ActionWeb) {
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         appeler("action", a.id)
@@ -172,6 +190,8 @@ final class Pont: NSObject {
     func ouvrirNotifications() { appeler("notifications") }
     func deconnexion() { appeler("deconnexion") }
     func changerMotDePasse() { appeler("motDePasse") }
+    /// Horaires des notifications de messages : ecran natif (Natif/Horaires.swift).
+    func horairesNotifications() { horairesOuverts = true }
     func retour() { appeler("retour") }
 
     func repondre(_ d: DialogueWeb, _ valeur: Any?) {

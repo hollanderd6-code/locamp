@@ -19,6 +19,7 @@ struct RacineView: View {
         .overlay(alignment: .bottom) { ToastVue() }
         .modifier(DialogueNatif())
         .sheet(item: $pont.fenetre) { FenetreVue(fenetre: $0) }
+        .sheet(isPresented: $pont.horairesOuverts) { NavigationStack { HorairesNotificationsView() } }
         #if DEBUG
         .task { await ModeTest.demarrer() }
         #endif
@@ -125,6 +126,11 @@ struct PlusView: View {
                         }
                         .badge(etat?.badges.notifications ?? 0)
                         if Configuration.motDePasse {
+                            Button {
+                                pont.horairesNotifications()
+                            } label: {
+                                Label("Horaires des notifications", systemImage: "moon.zzz")
+                            }
                             Button {
                                 pont.changerMotDePasse()
                             } label: {

@@ -203,6 +203,10 @@ object Pont {
     fun ouvrirNotifications() = appeler("notifications")
     fun deconnexion() = appeler("deconnexion")
     fun changerMotDePasse() = appeler("motDePasse")
+    /** Horaires des notifications : tiroir du site (appel direct, sans attendre la mise a jour du pont). */
+    fun horairesNotifications() {
+        webView?.evaluateJavascript("window.ouvrirHoraires && window.ouvrirHoraires();", null)
+    }
     fun retour() = appeler("retour")
     fun recharger() = appeler("recharger")
     fun rafraichirBadges() = appeler("rafraichirBadges")
