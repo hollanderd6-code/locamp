@@ -102,6 +102,10 @@ final class Pont: NSObject {
         // Les marges sont donnees au site en CSS (--natif-haut / --natif-bas) :
         // le contenu defile SOUS les barres de verre, sans double decalage.
         wv.scrollView.contentInsetAdjustmentBehavior = .never
+        // Les marges du site (appliquerMarges) contiennent deja les bords de
+        // l'ecran : iOS les ajoutait une seconde fois a la barre de defilement,
+        // qui apparaissait au milieu de la page (paysage, barre laterale).
+        wv.scrollView.automaticallyAdjustsScrollIndicatorInsets = false
         wv.scrollView.keyboardDismissMode = .interactive
 
         let rafraichir = UIRefreshControl()
