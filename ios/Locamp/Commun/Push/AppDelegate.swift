@@ -53,7 +53,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         let d = response.notification.request.content.userInfo
         let type = d["type"] as? String
         let entite = d["entite"] as? String
+        let notif = d["notif_id"] as? String
         await MainActor.run {
+            if let notif, !notif.isEmpty { Pont.partage.appeler("notificationLue", notif) }
             if let ecran = Configuration.ecran(pourNotification: type, entite: entite) {
                 Pont.partage.naviguer(ecran)
             }

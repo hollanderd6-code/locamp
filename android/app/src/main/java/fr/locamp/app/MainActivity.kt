@@ -10,6 +10,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import fr.locamp.app.push.Push
@@ -50,6 +51,10 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         Pont.webView?.onResume()
+        // App ouverte = notifications vues : on les retire de la barre, ce
+        // qui efface aussi la pastille de l'icone (Android la deduit des
+        // notifications affichees).
+        NotificationManagerCompat.from(this).cancelAll()
     }
 
     override fun onPause() {
@@ -76,7 +81,12 @@ class MainActivity : ComponentActivity() {
         // Seule une vraie notification ouvre un ecran : le lancement normal
         // de l'app porte parfois des extras sans rapport.
         if (!extras.containsKey("type") && !extras.containsKey("entite")) return
-        val ecran = Configuration.ecranPourNotification(extras.getString("type"), extras.getString("entite")) ?: return
-        window.decorView.postDelayed({ Pont.naviguer(ecran) }, if (Pont.pret) 0L else 1_500L)
+        val notif = extras.getString("notif_id")
+        val ecran = Configuration.ecranPourNotification(extras.getString("type"), extras.getString("entite"))
+        if (ecran == null && notif.isNullOrBlank()) return
+        window.decorView.postDelayed({
+            if (!notif.isNullOrBlank()) Pont.appeler("notificationLue", notif)
+            if (ecran != null) Pont.naviguer(ecran)
+        }, if (Pont.pret) 0L else 1_500L)
     }
 }

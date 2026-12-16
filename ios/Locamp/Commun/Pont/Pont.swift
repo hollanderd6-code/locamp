@@ -1,3 +1,4 @@
+import UserNotifications
 import SwiftUI
 import UIKit
 import WebKit
@@ -309,7 +310,7 @@ extension Pont: WKScriptMessageHandler {
         case "session":
             let c = corps["connecte"] as? Bool ?? false
             withAnimation(.smooth) { connecte = c }
-            if !c { etat = nil; memoire = [:]; cheminPlus = []; onglet = .premier; accueilAuDemarrage = true }
+            if !c { etat = nil; memoire = [:]; cheminPlus = []; onglet = .premier; accueilAuDemarrage = true; UNUserNotificationCenter.current().setBadgeCount(0) }
 
         case "etat":
             guard let brut = corps["etat"],
@@ -317,6 +318,9 @@ extension Pont: WKScriptMessageHandler {
                   let e = try? JSONDecoder().decode(EtatWeb.self, from: data) else { return }
             etat = e
             synchroniserOnglet(e)
+            // Pastille de l'icone : les notifications non lues du site, qui
+            // tombent a zero quand on les lit (le push ne sait que l'augmenter).
+            UNUserNotificationCenter.current().setBadgeCount(e.badges.notifications)
             // Au lancement (et apres chaque connexion), l'app s'ouvre sur
             // son premier onglet, meme si le site a rouvert un autre ecran.
             if accueilAuDemarrage {

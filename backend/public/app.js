@@ -394,6 +394,46 @@ function ouvrirMotDePasse(obligatoire = false) {
 }
 window.ouvrirMotDePasse = ouvrirMotDePasse;
 
+/** Horaires de notification des messages : en dehors, pas de sonnerie ;
+    un rappel à l'ouverture et une réponse automatique au résident
+    (backend/lib/horaires.js). Réglage personnel. */
+async function ouvrirHoraires() {
+  let h = { actif: false, debut: '08:00', fin: '18:00' };
+  let indisponible = false;
+  try {
+    const r = await api('/api/auth/preferences');
+    indisponible = !!r.indisponible;
+    if (r.preferences && r.preferences.horaires) h = { ...h, ...r.preferences.horaires };
+  } catch (e) { toast(e.message, true); return; }
+  openDrawer(`
+    <h2>Horaires des notifications</h2>
+    <p class="muted" style="margin-top:4px">Pour les messages des résidents et de l'équipe. En dehors de ces heures,
+      les messages arrivent bien dans Locamp, mais votre téléphone ne sonne pas.</p>
+    ${indisponible ? '<p class="muted" style="color:var(--rouille,#B3492F)">Réglage pas encore disponible : la mise à jour de la base (script 23) reste à appliquer.</p>' : ''}
+    <form id="f-horaires" class="form-grid" style="margin-top:14px">
+      <label class="full" style="display:flex;align-items:center;gap:10px;flex-direction:row">
+        <input type="checkbox" name="actif" ${h.actif ? 'checked' : ''} style="width:auto"> Limiter mes notifications à un créneau</label>
+      <label>De <input type="time" name="debut" value="${esc(h.debut)}" step="900" required></label>
+      <label>À <input type="time" name="fin" value="${esc(h.fin)}" step="900" required></label>
+      <div class="full muted" style="font-size:13px;line-height:1.5">
+        • À l'heure de début, une seule notification résume les messages reçus pendant la pause.<br>
+        • Si personne de l'équipe n'est joignable, le résident reçoit une réponse automatique :
+          « Votre message est bien reçu. Le camping vous répondra dès 8h. »</div>
+      <div class="full"><button class="btn btn-primary btn-block" ${indisponible ? 'disabled' : ''}>Enregistrer</button></div>
+    </form>`);
+  $('#f-horaires').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    try {
+      await api('/api/auth/preferences', { method: 'PUT', body: { horaires: {
+        actif: fd.get('actif') === 'on', debut: fd.get('debut'), fin: fd.get('fin') } } });
+      closeDrawer();
+      toast(fd.get('actif') === 'on' ? `Notifications de ${fd.get('debut')} à ${fd.get('fin')}` : 'Notifications à toute heure');
+    } catch (err) { toast(err.message, true); }
+  });
+}
+window.ouvrirHoraires = ouvrirHoraires;
+
 // Sélecteur d'espace : toujours visible (les noms viennent de /api/auth/me).
 // Changer d'espace recharge tout — aucune donnée d'un camping ne persiste sur l'autre.
 function renderCampingSwitch() {
@@ -7475,6 +7515,7 @@ boot();
 
     setInterval(majCompteur, 30000);
     majCompteur();
+    window.majCompteurNotifs = majCompteur;
   }
 
   async function majCompteur() {
@@ -7512,6 +7553,7 @@ boot();
       + 'padding:16px 18px;border-bottom:1px solid var(--hairline);flex-shrink:0">'
       + '<strong style="font-size:16px">Notifications</strong>'
       + '<div style="display:flex;gap:14px;align-items:center">'
+      + '<a href="#" id="notif-horaires" title="Horaires des notifications" style="font-size:13px;color:var(--sapin);text-decoration:none">Horaires</a>'
       + (nonLues ? '<a href="#" id="notif-tout-lu" style="font-size:13px;color:var(--sapin);text-decoration:none">Tout marquer lu</a>' : '')
       + '<button id="notif-close" aria-label="Fermer" style="background:none;border:none;font-size:24px;line-height:1;cursor:pointer;color:var(--brume);padding:0 2px">×</button>'
       + '</div></div><div style="overflow:auto;flex:1;-webkit-overflow-scrolling:touch">';
@@ -7535,6 +7577,7 @@ boot();
     card.innerHTML = html;
 
     document.getElementById('notif-close').onclick = fermer;
+    document.getElementById('notif-horaires').onclick = (e) => { e.preventDefault(); e.stopPropagation(); fermer(); ouvrirHoraires(); };
     const toutLu = document.getElementById('notif-tout-lu');
     if (toutLu) toutLu.onclick = async (e) => {
       e.preventDefault(); e.stopPropagation();

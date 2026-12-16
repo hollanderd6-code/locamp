@@ -23,6 +23,13 @@ async function forEachCamping(fn) {
   return resultats;
 }
 
+// POST /api/cron/notifs-differees — pushs retenus hors horaires, envoyés à
+// l'ouverture du créneau de chacun. À appeler toutes les 15 minutes.
+router.post('/notifs-differees', async (req, res) => {
+  try { res.json(await require('../lib/horaires').envoyerDifferes()); }
+  catch (e) { res.status(500).json({ error: e.message }); }
+});
+
 // POST /api/cron/facturation-mensuelle  { periode? }
 router.post('/facturation-mensuelle', async (req, res) => {
   try {

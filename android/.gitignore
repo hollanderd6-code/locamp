@@ -9,6 +9,7 @@ captures/
 *.jks
 *.keystore
 keystore.properties
+keystore-*.properties
 # Configuration Firebase de chaque app : a telecharger depuis la console
 # (voir README), gardee hors du depot.
 google-services.json

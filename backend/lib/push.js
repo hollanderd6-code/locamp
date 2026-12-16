@@ -46,7 +46,7 @@ async function purgerTokens(tokens) {
 }
 
 // Envoi bas niveau vers une liste de jetons d'un même canal.
-async function envoyer(canal, tokens, { titre, corps, donnees = {} }) {
+async function envoyer(canal, tokens, { titre, corps, donnees = {}, badge = 1 }) {
   const app = getApp(canal);
   if (!app || !tokens.length) return { envoyes: 0 };
   try {
@@ -60,7 +60,9 @@ async function envoyer(canal, tokens, { titre, corps, donnees = {} }) {
       tokens,
       notification: { title: titre, body: corps || '' },
       data,
-      apns: { payload: { aps: { sound: 'default', badge: 1 } } },
+      // Pastille de l'icone iOS : le nombre reel de notifications non lues du
+      // destinataire (et non un « 1 » fixe que rien ne venait effacer).
+      apns: { payload: { aps: { sound: 'default', badge: Math.max(0, Number(badge) || 0) } } },
       // Pas de channelId : un canal inexistant fait jeter la notification
       // silencieusement par Android 8+. Le canal par defaut existe toujours.
       android: { priority: 'high', notification: { sound: 'default' } },
@@ -83,6 +85,19 @@ async function envoyer(canal, tokens, { titre, corps, donnees = {} }) {
   }
 }
 
+// Nombre de notifications non lues d'un destinataire, tous campings
+// confondus : c'est la pastille de l'icone. En cas d'erreur, 1 (au moins
+// la notification qui part).
+async function nonLues({ userId = null, residentId = null }) {
+  try {
+    let q = supabase.from('notifications').select('id', { count: 'exact', head: true }).eq('lu', false);
+    q = residentId ? q.eq('destinataire_resident_id', residentId) : q.eq('destinataire_user_id', userId);
+    const { count, error } = await q;
+    if (error) throw error;
+    return Math.max(1, count || 0);
+  } catch { return 1; }
+}
+
 // Push à un résident (app portail).
 async function pushResident(residentId, { titre, corps, donnees } = {}) {
   try {
@@ -90,19 +105,50 @@ async function pushResident(residentId, { titre, corps, donnees } = {}) {
     const { data } = await supabase.from('push_tokens').select('token')
       .eq('canal', 'portail').eq('resident_id', residentId);
     const tokens = (data || []).map((t) => t.token);
-    return await envoyer('portail', tokens, { titre, corps, donnees });
+    if (!tokens.length) return { envoyes: 0 };
+    const badge = await nonLues({ residentId });
+    return await envoyer('portail', tokens, { titre, corps, donnees, badge });
   } catch (e) { console.error('[push:resident]', e.message); return { envoyes: 0 }; }
 }
 
-// Push à une liste de membres du staff (app gestion).
-async function pushStaff(userIds, { titre, corps, donnees } = {}) {
+// Push à des membres du staff (app gestion). Chacun recoit sa propre
+// pastille ; notifIds (facultatif) associe a chacun l'id de SA notification,
+// que l'app marque lue quand on touche le push.
+//
+// Messages : un membre hors de ses horaires (lib/horaires.js) ne recoit pas
+// le push maintenant ; sa notification est marquee push_differe et partira
+// a l'ouverture de son creneau. `immediat` : envoi de ces pushs retenus.
+async function pushStaff(userIds, { titre, corps, donnees = {}, notifIds = {}, immediat = false } = {}) {
   try {
-    const ids = (userIds || []).filter(Boolean);
+    let ids = [...new Set((userIds || []).filter(Boolean))];
     if (!ids.length || !titre) return { envoyes: 0 };
-    const { data } = await supabase.from('push_tokens').select('token')
+    const horaires = require('./horaires');
+    if (!immediat && horaires.estMessage(donnees.type)) {
+      const prefs = await horaires.lireHoraires(ids);
+      const absents = ids.filter((id) => !horaires.dansCreneau(prefs.get(id)));
+      const retenues = absents.map((id) => notifIds[id]).filter(Boolean);
+      if (retenues.length) {
+        const { error } = await supabase.from('notifications').update({ push_differe: true }).in('id', retenues);
+        if (error) console.error('[push:differe]', error.message);
+      }
+      ids = ids.filter((id) => !absents.includes(id));
+      if (!ids.length) return { envoyes: 0, differes: absents.length };
+    }
+    const { data } = await supabase.from('push_tokens').select('token,user_id')
       .eq('canal', 'staff').in('user_id', ids);
-    const tokens = [...new Set((data || []).map((t) => t.token))];
-    return await envoyer('staff', tokens, { titre, corps, donnees });
+    const parUser = new Map();
+    (data || []).forEach((t) => {
+      if (!parUser.has(t.user_id)) parUser.set(t.user_id, new Set());
+      parUser.get(t.user_id).add(t.token);
+    });
+    let envoyes = 0;
+    for (const [uid, jetons] of parUser) {
+      const badge = await nonLues({ userId: uid });
+      const d = notifIds[uid] ? { ...donnees, notif_id: notifIds[uid] } : donnees;
+      const r = await envoyer('staff', [...jetons], { titre, corps, donnees: d, badge });
+      envoyes += r.envoyes || 0;
+    }
+    return { envoyes };
   } catch (e) { console.error('[push:staff]', e.message); return { envoyes: 0 }; }
 }
 

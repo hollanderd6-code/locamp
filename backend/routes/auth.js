@@ -160,6 +160,48 @@ router.get('/me', auth, campingScope, async (req, res) => {
 });
 
 // -----------------------------------------------------------------
+// GET/PUT /api/auth/preferences   (JWT requis)
+//   { horaires: { actif, debut: "08:00", fin: "18:00" } }
+// Horaires de notification des messages (lib/horaires.js). Réglage de la
+// personne, valable pour tous ses campings.
+// -----------------------------------------------------------------
+router.get('/preferences', auth, async (req, res) => {
+  const { data, error } = await supabase.from('utilisateurs').select('preferences')
+    .eq('id', req.user.uid).maybeSingle();
+  if (error) {
+    if (/preferences/.test(error.message)) return res.json({ preferences: {}, indisponible: true });
+    return res.status(500).json({ error: 'Erreur serveur' });
+  }
+  res.json({ preferences: (data && data.preferences) || {} });
+});
+
+router.put('/preferences', auth, async (req, res) => {
+  try {
+    const h = (req.body || {}).horaires || {};
+    const { minutes } = require('../lib/horaires');
+    const horaires = { actif: !!h.actif, debut: String(h.debut || '08:00'), fin: String(h.fin || '18:00') };
+    if (minutes(horaires.debut) === null || minutes(horaires.fin) === null) {
+      return res.status(400).json({ error: 'Heures invalides (format 08:00).' });
+    }
+    if (horaires.actif && horaires.debut === horaires.fin) {
+      return res.status(400).json({ error: 'L\u2019heure de début et l\u2019heure de fin doivent être différentes.' });
+    }
+    const { data: u, error: e1 } = await supabase.from('utilisateurs').select('preferences')
+      .eq('id', req.user.uid).maybeSingle();
+    if (e1) {
+      if (/preferences/.test(e1.message)) {
+        return res.status(503).json({ error: 'Réglage indisponible : la mise à jour de la base (script 23) n\u2019a pas encore été appliquée.' });
+      }
+      throw e1;
+    }
+    const preferences = { ...((u && u.preferences) || {}), horaires };
+    const { error } = await supabase.from('utilisateurs').update({ preferences }).eq('id', req.user.uid);
+    if (error) throw error;
+    res.json({ preferences });
+  } catch (e) { console.error('[auth:preferences]', e.message); res.status(500).json({ error: 'Erreur serveur' }); }
+});
+
+// -----------------------------------------------------------------
 // POST /api/auth/mot-de-passe   (JWT requis)  { actuel, nouveau }
 // Change son propre mot de passe. Lève l'obligation posée sur un compte
 // créé avec un mot de passe provisoire (doit_changer_mdp).

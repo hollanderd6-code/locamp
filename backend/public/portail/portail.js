@@ -827,6 +827,7 @@ $('#sig-signer').addEventListener('click', async () => {
 
     setInterval(majCompteur, 30000);
     majCompteur();
+    window.majCompteurNotifs = majCompteur;
   }
 
   async function majCompteur() {

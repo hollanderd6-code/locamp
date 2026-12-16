@@ -62,6 +62,11 @@ final class AppDelegateLocataire: NSObject, UIApplicationDelegate, UNUserNotific
         let d = response.notification.request.content.userInfo
         let type = d["type"] as? String
         let entite = d["entite"] as? String
+        // Toucher le push vaut lecture : la pastille de l'icone se recalcule
+        // au rechargement qui suit (signalerNouveautes).
+        if let notif = d["notif_id"] as? String, !notif.isEmpty {
+            _ = try? await API.requete("/api/portail/notifications/\(notif)/lu", methode: "POST", as: API.Vide.self)
+        }
         await MainActor.run {
             let s = Session.partage
             switch (type, entite) {
