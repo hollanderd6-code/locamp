@@ -126,6 +126,11 @@ struct PlusView: View {
                         .badge(etat?.badges.notifications ?? 0)
                         if Configuration.motDePasse {
                             Button {
+                                pont.horairesNotifications()
+                            } label: {
+                                Label("Horaires des notifications", systemImage: "moon.zzz")
+                            }
+                            Button {
                                 pont.changerMotDePasse()
                             } label: {
                                 Label("Changer mon mot de passe", systemImage: "key")

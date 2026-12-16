@@ -227,6 +227,12 @@ struct NotificationsGestionView: View {
             .toolbarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Fermer", systemImage: "xmark") { fermer() } }
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Horaires", systemImage: "moon.zzz") {
+                        fermer()
+                        pont.horairesNotifications()
+                    }
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Tout lu", systemImage: "checkmark.circle") {
                         Task {

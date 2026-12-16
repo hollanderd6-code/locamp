@@ -172,6 +172,8 @@ final class Pont: NSObject {
     func ouvrirNotifications() { appeler("notifications") }
     func deconnexion() { appeler("deconnexion") }
     func changerMotDePasse() { appeler("motDePasse") }
+    /// Horaires des notifications de messages (tiroir du site, lib/horaires.js).
+    func horairesNotifications() { appeler("horaires") }
     func retour() { appeler("retour") }
 
     func repondre(_ d: DialogueWeb, _ valeur: Any?) {

@@ -329,6 +329,9 @@
     motDePasse() {
       if (typeof window.ouvrirMotDePasse === 'function') window.ouvrirMotDePasse(false);
     },
+    horaires() {
+      if (typeof window.ouvrirHoraires === 'function') window.ouvrirHoraires();
+    },
     recharger() {
       if (estConnecte() && typeof route === 'function') route(); else location.reload();
     },
