@@ -168,6 +168,7 @@ extension View {
 private struct BarreGestion: ViewModifier {
     @Environment(Pont.self) private var pont
     @State private var notifications = false
+    @State private var destination: String?
 
     func body(content: Content) -> some View {
         content
@@ -181,13 +182,19 @@ private struct BarreGestion: ViewModifier {
                         .symbolRenderingMode(n > 0 ? .multicolor : .monochrome)
                 }
             }
-            .sheet(isPresented: $notifications) { NotificationsGestionView() }
+            // L'ecran demande par une notification s'ouvre une fois la
+            // feuille fermee : change pendant sa fermeture, il etait perdu.
+            .sheet(isPresented: $notifications, onDismiss: {
+                if let d = destination { destination = nil; pont.naviguer(d) }
+            }) { NotificationsGestionView(destination: $destination) }
     }
 }
 
 struct NotificationsGestionView: View {
     @Environment(Pont.self) private var pont
     @Environment(\.dismiss) private var fermer
+    /// Ecran a ouvrir apres la fermeture de la feuille.
+    @Binding var destination: String?
     @State private var source = Source { try await ClientAPI.partage.requete("/api/notifications?limit=50", as: ReponseNotificationsStaff.self).notifications }
 
     var body: some View {
@@ -199,12 +206,8 @@ struct NotificationsGestionView: View {
                             _ = try? await ClientAPI.partage.requete("/api/notifications/\(n.id)/lu", methode: "POST", as: ClientAPI.Vide.self)
                             pont.rafraichirBadges()
                         }
+                        destination = Configuration.ecran(pourNotification: n.type, entite: n.entite)
                         fermer()
-                        switch n.type {
-                        case "nouveau_message": pont.naviguer("messagerie")
-                        case "paiement_recu", "relance": pont.naviguer("impayes")
-                        default: if n.entite == "facture" { pont.naviguer("factures") }
-                        }
                     } label: {
                         HStack(alignment: .top, spacing: 12) {
                             Circle().fill(n.lu ? Color.clear : Color.accentColor).frame(width: 8, height: 8).padding(.top, 7)
@@ -228,10 +231,7 @@ struct NotificationsGestionView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Fermer", systemImage: "xmark") { fermer() } }
                 ToolbarItem(placement: .primaryAction) {
-                    Button("Horaires", systemImage: "moon.zzz") {
-                        fermer()
-                        pont.horairesNotifications()
-                    }
+                    NavigationLink { HorairesNotificationsView() } label: { Label("Horaires", systemImage: "moon.zzz") }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Tout lu", systemImage: "checkmark.circle") {
@@ -241,6 +241,8 @@ struct NotificationsGestionView: View {
                             await source.rafraichir()
                         }
                     }
+                    // Grise quand tout est deja lu : sinon le bouton semblait ne rien faire.
+                    .disabled(!(source.etat.valeur?.contains { !$0.lu } ?? false))
                 }
             }
             .charger(source)

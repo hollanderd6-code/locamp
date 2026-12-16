@@ -34,6 +34,8 @@ final class Pont: NSObject {
     var dialogue: DialogueWeb?
     var toast: ToastWeb?
     var fenetre: FenetreWeb?
+    /// Feuille « Horaires des notifications » ouverte.
+    var horairesOuverts = false
 
     /// Dernier ecran vu dans chaque onglet : revenir sur « Facturation »
     /// rouvre « Reglements » si c'est la qu'on etait.
@@ -172,8 +174,8 @@ final class Pont: NSObject {
     func ouvrirNotifications() { appeler("notifications") }
     func deconnexion() { appeler("deconnexion") }
     func changerMotDePasse() { appeler("motDePasse") }
-    /// Horaires des notifications de messages (tiroir du site, lib/horaires.js).
-    func horairesNotifications() { appeler("horaires") }
+    /// Horaires des notifications de messages : ecran natif (Natif/Horaires.swift).
+    func horairesNotifications() { horairesOuverts = true }
     func retour() { appeler("retour") }
 
     func repondre(_ d: DialogueWeb, _ valeur: Any?) {

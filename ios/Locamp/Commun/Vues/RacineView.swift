@@ -19,6 +19,7 @@ struct RacineView: View {
         .overlay(alignment: .bottom) { ToastVue() }
         .modifier(DialogueNatif())
         .sheet(item: $pont.fenetre) { FenetreVue(fenetre: $0) }
+        .sheet(isPresented: $pont.horairesOuverts) { NavigationStack { HorairesNotificationsView() } }
         #if DEBUG
         .task { await ModeTest.demarrer() }
         #endif
