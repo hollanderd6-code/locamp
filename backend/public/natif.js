@@ -376,7 +376,11 @@
   const obs = new MutationObserver(() => {
     if (planifie) return;
     planifie = true;
-    requestAnimationFrame(tout);
+    // requestAnimationFrame ne part pas quand la page est cachee derriere un
+    // ecran natif : le minuteur prend alors le relais, sinon l'app n'etait
+    // jamais prevenue du changement d'ecran.
+    requestAnimationFrame(() => { if (planifie) tout(); });
+    setTimeout(() => { if (planifie) tout(); }, 150);
   });
   // Ajouts et retraits d'elements (vues, tiroir, fenetres), et les seuls
   // attributs qui portent un etat : session, tiroir, badges, bouton desactive.

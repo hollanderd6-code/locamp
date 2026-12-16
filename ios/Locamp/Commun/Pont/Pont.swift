@@ -167,7 +167,19 @@ final class Pont: NSObject {
         webView.evaluateJavaScript(js, completionHandler: nil)
     }
 
-    func naviguer(_ ecran: String) { appeler("naviguer", "#/" + ecran) }
+    func naviguer(_ ecran: String) {
+        // L'onglet (ou l'ecran de « Plus ») est choisi tout de suite : sans
+        // cela on attendait l'etat du site, que la page cachee derriere un
+        // ecran natif n'envoyait pas (notification touchee depuis l'Accueil).
+        let id = ecran.split(separator: "/").first.map(String.init) ?? ecran
+        if let o = Configuration.onglets.first(where: { $0.groupes.contains(id) }) {
+            if onglet != o { onglet = o }
+        } else if let e = Configuration.ecransPlus.first(where: { $0.id == id }) {
+            if onglet != .plus { onglet = .plus }
+            if cheminPlus.last != e { cheminPlus = [e] }
+        }
+        appeler("naviguer", "#/" + ecran)
+    }
     func action(_ a: EtatWeb.ActionWeb) {
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         appeler("action", a.id)
