@@ -375,6 +375,13 @@ async function conversation(req) {
   return data ? sid : null;
 }
 
+async function lireNotifs(userId, type, entiteId) {
+  try {
+    await supabase.from('notifications').update({ lu: true, lu_at: new Date().toISOString() })
+      .eq('destinataire_user_id', userId).eq('type', type).eq('entite_id', entiteId).eq('lu', false);
+  } catch (e) { console.error('[equipe:notifs-lues]', e.message); }
+}
+
 // GET /api/equipe/messages/non-lus -> badge
 router.get('/messages/non-lus', gestionOuSalarie, async (req, res) => {
   try {
@@ -397,6 +404,8 @@ router.get('/messages', gestionOuSalarie, async (req, res) => {
     const recus = estSalarie(req) ? 'gestion' : 'salarie';
     await supabase.from('equipe_messages').update({ lu: true })
       .eq('camping_id', req.activeCampingId).eq('salarie_id', sid).eq('auteur', recus).eq('lu', false);
+    // Lire le fil vaut lecture de ses notifications (pastille de l'icone).
+    await lireNotifs(req.user.uid, estSalarie(req) ? 'message_equipe' : 'message_salarie', sid);
     const noms = await nomsUtilisateurs((data || []).map((m) => m.auteur_id));
     res.json({ messages: (data || []).map((m) => ({ ...m, auteur_nom: noms[m.auteur_id] || null })) });
   } catch (e) { console.error('[equipe:messages]', e.message); res.status(500).json({ error: 'Erreur serveur' }); }
@@ -423,11 +432,15 @@ router.post('/messages', gestionOuSalarie, async (req, res) => {
       creerNotifsStaff(req.activeCampingId, { type: 'message_salarie', titre: `Message de ${noms[req.user.uid] || 'un salarié'}`,
         corps: extrait, entite: 'salarie', entite_id: sid, lien: '#/equipe-messages', perm: 'equipe' });
     } else {
-      supabase.from('notifications').insert({ camping_id: req.activeCampingId, canal: 'staff', destinataire_user_id: sid,
-        type: 'message_equipe', titre: 'Nouveau message du camping', corps: extrait, lien: '#/mes-messages', donnees: {} })
-        .then(({ error: e }) => { if (e) console.error('[equipe:notif]', e.message); });
-      require('../lib/push').pushStaff([sid], { titre: 'Nouveau message du camping', corps: extrait,
-        donnees: { type: 'message_equipe', entite: '', entite_id: '' } }).catch(() => {});
+      // La notification d'abord : la pastille du push la compte.
+      (async () => {
+        const { data: n, error: e } = await supabase.from('notifications').insert({ camping_id: req.activeCampingId,
+          canal: 'staff', destinataire_user_id: sid, type: 'message_equipe', titre: 'Nouveau message du camping',
+          corps: extrait, entite: 'salarie', entite_id: sid, lien: '#/mes-messages', donnees: {} }).select('id').maybeSingle();
+        if (e) console.error('[equipe:notif]', e.message);
+        await require('../lib/push').pushStaff([sid], { titre: 'Nouveau message du camping', corps: extrait,
+          donnees: { type: 'message_equipe', entite: 'salarie', entite_id: sid }, notifIds: n ? { [sid]: n.id } : {} });
+      })().catch(() => {});
     }
     res.status(201).json({ message: data });
   } catch (e) { console.error('[equipe:message]', e.message); res.status(500).json({ error: 'Erreur serveur' }); }

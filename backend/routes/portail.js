@@ -300,6 +300,10 @@ router.get('/messages', async (req, res) => {
     await supabase.from('messages').update({ lu: true })
       .eq('camping_id', req.resident.camping_id).eq('resident_id', req.resident.id)
       .eq('auteur', 'camping').eq('lu', false);
+    // Lire le fil vaut lecture des notifications « nouveau message ».
+    const { error: eN } = await supabase.from('notifications').update({ lu: true, lu_at: new Date().toISOString() })
+      .eq('destinataire_resident_id', req.resident.id).eq('type', 'nouveau_message').eq('lu', false);
+    if (eN) console.error('[portail:notifs-lues]', eN.message);
     res.json({ messages: data || [] });
   } catch (e) {
     console.error('[portail:messages]', e.message);
@@ -334,7 +338,10 @@ router.post('/messages', async (req, res) => {
       });
     })().catch((e) => console.error('[portail:message notif]', e.message));
 
-    res.status(201).json({ message: data });
+    // Personne de l'équipe n'est dans ses horaires : réponse automatique.
+    const auto = await require('../lib/horaires').reponseAutomatique(req.resident.camping_id, req.resident.id);
+
+    res.status(201).json({ message: data, reponse_auto: auto ? { id: auto.id, auteur: auto.auteur, corps: auto.corps, created_at: auto.created_at } : null });
   } catch (e) { console.error('[portail:message]', e.message); res.status(500).json({ error: 'Erreur serveur' }); }
 });
 

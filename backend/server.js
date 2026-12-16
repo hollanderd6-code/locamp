@@ -269,6 +269,7 @@ app.use(express.static('public', {
      quotidien 07:00   POST /api/cron/relances
      quotidien 08:00   POST /api/cron/echeances
      1er du mois 06:00 POST /api/cron/facturation-mensuelle
+     toutes les 15 min POST /api/cron/notifs-differees  (horaires de notification)
 
    Si ces tâches semblent ne plus s'exécuter, c'est ici qu'il faut
    regarder : le code n'en déclenche plus aucune de lui-même. */
@@ -289,6 +290,9 @@ app.get('/paiement-annule', (req, res) => res.redirect(302, '/portail/?paiement=
 app.get('/health', (req, res) => res.json({ status: 'ok', ts: new Date().toISOString() }));
 
 // Routes
+// Pushs retenus hors horaires : l'activité du serveur les envoie aussi
+// (au plus toutes les 5 minutes), en plus du cron.
+app.use('/api', (req, res, next) => { require('./lib/horaires').verifierDifferes(); next(); });
 app.use('/api/auth', authRoutes);
 app.use('/api/camping', campingRoutes);
 app.use('/api/emplacements', emplacementsRoutes);

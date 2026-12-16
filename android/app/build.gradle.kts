@@ -15,16 +15,21 @@ val firebase = file("google-services.json").exists() ||
     (file("src/gestion/google-services.json").exists() && file("src/locataire/google-services.json").exists())
 if (firebase) apply(plugin = "com.google.gms.google-services")
 
-/* Signature de publication : android/keystore.properties (hors depot)
-     storeFile=/chemin/vers/locamp.jks
+/* Signature de publication : une cle par app, chacune celle de sa fiche
+   Play Store (hors depot) :
+     android/keystore-gestion.properties    (Locamp Gestion)
+     android/keystore-locataire.properties  (Mon camping)
+   contenant :
+     storeFile=/chemin/vers/cle.keystore
      storePassword=…
      keyAlias=…
      keyPassword=…
-   Sans ce fichier, seules les versions de debug se signent. */
-val signature = Properties().apply {
-    val f = rootProject.file("keystore.properties")
+   Sans ces fichiers, seules les versions de debug se signent. */
+fun cle(nom: String) = Properties().apply {
+    val f = rootProject.file("keystore-$nom.properties")
     if (f.exists()) f.inputStream().use { load(it) }
 }
+val signatures = mapOf("gestion" to cle("gestion"), "locataire" to cle("locataire"))
 
 android {
     namespace = "fr.locamp.app"
@@ -34,16 +39,17 @@ android {
         minSdk = 26
         targetSdk = 36
         versionCode = 1
-        versionName = "1.0.0"
+        versionName = "2.2"
     }
 
     signingConfigs {
-        if (signature.isNotEmpty()) {
-            create("publication") {
-                storeFile = file(signature.getProperty("storeFile"))
-                storePassword = signature.getProperty("storePassword")
-                keyAlias = signature.getProperty("keyAlias")
-                keyPassword = signature.getProperty("keyPassword")
+        for ((nom, s) in signatures) {
+            if (s.isEmpty()) continue
+            create(nom) {
+                storeFile = file(s.getProperty("storeFile"))
+                storePassword = s.getProperty("storePassword")
+                keyAlias = s.getProperty("keyAlias")
+                keyPassword = s.getProperty("keyPassword")
             }
         }
     }
@@ -57,12 +63,18 @@ android {
             // Meme identifiant que l'app actuelle du Play Store (TWA) :
             // la nouvelle app la remplace par une simple mise a jour.
             applicationId = "locamp.onrender.com"
-            versionCode = 100
+            versionCode = 101
+            // Signee avec la cle de sa propre fiche Play Store (le debug garde la cle de debug).
+            signingConfigs.findByName("gestion")?.let { signingConfig = it }
             buildConfigField("String", "LOCAMP_URL", "\"https://locamp.fr/\"")
         }
         create("locataire") {
             dimension = "app"
-            applicationId = "fr.locamp.portail"
+            // Meme identifiant que l'app « portail » actuelle du Play Store (TWA) :
+            // la nouvelle app la remplace par une simple mise a jour.
+            applicationId = "com.locamp.portail"
+            versionCode = 100
+            signingConfigs.findByName("locataire")?.let { signingConfig = it }
             buildConfigField("String", "LOCAMP_URL", "\"https://locamp.fr/portail/\"")
         }
     }
@@ -72,7 +84,6 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            if (signature.isNotEmpty()) signingConfig = signingConfigs.getByName("publication")
         }
     }
 
@@ -108,6 +119,9 @@ dependencies {
     implementation(libs.androidx.webkit)
     implementation(libs.androidx.splashscreen)
     implementation(libs.androidx.swiperefreshlayout)
+    // swiperefreshlayout (et Firebase) tirent un ancien Fragment ; les ActivityResult
+    // (choix de fichier, permission des notifications) exigent Fragment 1.3+.
+    implementation(libs.androidx.fragment)
 
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)

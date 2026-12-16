@@ -345,6 +345,12 @@
     rafraichirBadges() {
       if (typeof majBadgeMessagerie === 'function') majBadgeMessagerie();
     },
+    /* Push touche : sa notification passe a lu (cloche et pastille de l'icone). */
+    notificationLue(id) {
+      if (!id || typeof api !== 'function') return;
+      api('/api/notifications/' + encodeURIComponent(id) + '/lu', { method: 'POST' })
+        .catch(() => {}).then(() => { if (typeof window.majCompteurNotifs === 'function') window.majCompteurNotifs(); });
+    },
     jetonPush(t) {
       if (!t || t === jeton) return;
       jeton = String(t);

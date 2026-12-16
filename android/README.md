@@ -5,7 +5,7 @@ Un seul projet Android, **deux apps** (variantes Gradle) :
 | Variante | Identifiant | Site affiché | Nom sur l'écran d'accueil |
 |---|---|---|---|
 | `gestion` | `locamp.onrender.com` | `/` (logiciel du camping) | Locamp Gestion |
-| `locataire` | `fr.locamp.portail` | `/portail/` (espace locataire) | Mon camping |
+| `locataire` | `com.locamp.portail` | `/portail/` (espace locataire) | Mon camping |
 
 L'app Gestion reprend l'identifiant de l'app actuelle du Play Store (la TWA
 du dossier `app/` à la racine) : publiée avec la même clé d'importation, elle
@@ -51,15 +51,19 @@ En ligne de commande : `./gradlew assembleGestionDebug assembleLocataireDebug`.
 Télécharger depuis la console Firebase le `google-services.json` de chaque
 app et le poser dans `app/src/gestion/` (projet `locamp-gestion`, app
 Android `locamp.onrender.com`) et `app/src/locataire/` (projet
-`locamp-portail`, app Android `fr.locamp.portail`). Sans ces fichiers, les
+`locamp-portail`, app Android `com.locamp.portail`). Sans ces fichiers, les
 apps se construisent et fonctionnent, sans push.
 
 ## Publication
 
-Créer `android/keystore.properties` (jamais dans Git) :
+Chaque app est signée avec la clé de **sa** fiche Play Store (celle des
+anciennes TWA). Créer, hors de Git :
+
+- `android/keystore-gestion.properties` (Locamp Gestion, `locamp.onrender.com`)
+- `android/keystore-locataire.properties` (Mon camping, `com.locamp.portail`)
 
 ```
-storeFile=/chemin/vers/cle.jks
+storeFile=/chemin/vers/cle.keystore
 storePassword=…
 keyAlias=…
 keyPassword=…

@@ -65,6 +65,14 @@ router.get('/', async (req, res) => {
     await supabase.from('messages').update({ lu: true })
       .eq('camping_id', req.activeCampingId).eq('resident_id', rid)
       .eq('auteur', 'resident').eq('lu', false);
+    // Lire le fil vaut lecture des notifications « nouveau message » de ce
+    // résident : la pastille de l'icone de l'app suit.
+    const ids = (data || []).filter((m) => m.auteur === 'resident').map((m) => m.id);
+    if (ids.length) {
+      const { error: eN } = await supabase.from('notifications').update({ lu: true, lu_at: new Date().toISOString() })
+        .eq('destinataire_user_id', req.user.uid).eq('type', 'nouveau_message').in('entite_id', ids).eq('lu', false);
+      if (eN) console.error('[messages:notifs-lues]', eN.message);
+    }
     res.json({ messages: data || [] });
   } catch (e) { console.error('[messages:list]', e.message); res.status(500).json({ error: 'Erreur serveur' }); }
 });

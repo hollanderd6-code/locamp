@@ -7,6 +7,24 @@
 const { supabase } = require('./supabase');
 const { droitsEffectifs } = require('../middleware/auth');
 
+// Membres du staff d'un camping qui reçoivent une notification (filtrés
+// sur un droit effectif si perm est donné).
+async function membresNotifies(campingId, perm = null) {
+  const { data: membres, error } = await supabase
+    .from('user_campings')
+    .select('user_id, role, permissions')
+    .eq('camping_id', campingId);
+  if (error) throw error;
+  let cibles = (membres || []);
+  if (perm) {
+    cibles = cibles.filter((m) => {
+      try { return !!droitsEffectifs(m.role, m.permissions || {})[perm]; }
+      catch { return true; }
+    });
+  }
+  return cibles.map((m) => m.user_id);
+}
+
 // Crée une notification pour CHAQUE membre du staff d'un camping.
 // options :
 //   type, titre, corps, entite, entite_id, lien, donnees
@@ -18,19 +36,7 @@ async function creerNotifsStaff(campingId, {
   try {
     if (!campingId || !type || !titre) return { inserees: 0 };
 
-    const { data: membres, error } = await supabase
-      .from('user_campings')
-      .select('user_id, role, permissions')
-      .eq('camping_id', campingId);
-    if (error) throw error;
-
-    let cibles = (membres || []);
-    if (perm) {
-      cibles = cibles.filter((m) => {
-        try { return !!droitsEffectifs(m.role, m.permissions || {})[perm]; }
-        catch { return true; }
-      });
-    }
+    const cibles = (await membresNotifies(campingId, perm)).map((user_id) => ({ user_id }));
     if (!cibles.length) {
       console.log(`[notifications:staff] aucun destinataire pour « ${type} »`
         + (perm ? ` (aucun membre n'a le droit « ${perm} »)` : ' (aucun membre sur ce camping)'));
@@ -41,12 +47,15 @@ async function creerNotifsStaff(campingId, {
       camping_id: campingId, canal: 'staff', destinataire_user_id: m.user_id,
       type, titre, corps, entite, entite_id, lien, donnees: donnees || {},
     }));
-    const { error: errIns } = await supabase.from('notifications').insert(rows);
+    const { data: inserees, error: errIns } = await supabase.from('notifications')
+      .insert(rows).select('id,destinataire_user_id');
     if (errIns) throw errIns;
+    const notifIds = {};
+    (inserees || []).forEach((n) => { notifIds[n.destinataire_user_id] = n.id; });
 
     // Push sur les appareils du staff concerné (best-effort : n'échoue jamais vers l'appelant).
     require('./push').pushStaff(cibles.map((m) => m.user_id), {
-      titre, corps, donnees: { type, entite: entite || '', entite_id: entite_id || '' },
+      titre, corps, donnees: { type, entite: entite || '', entite_id: entite_id || '' }, notifIds,
     }).catch((e) => console.error('[notifications:push-staff]', e.message));
 
     return { inserees: rows.length };
@@ -62,15 +71,15 @@ async function creerNotifResident(campingId, residentId, {
 } = {}) {
   try {
     if (!campingId || !residentId || !type || !titre) return { inseree: false };
-    const { error } = await supabase.from('notifications').insert({
+    const { data: notif, error } = await supabase.from('notifications').insert({
       camping_id: campingId, canal: 'portail', destinataire_resident_id: residentId,
       type, titre, corps, entite, entite_id, lien, donnees: donnees || {},
-    });
+    }).select('id').maybeSingle();
     if (error) throw error;
 
     // Push sur les appareils du résident (best-effort).
     require('./push').pushResident(residentId, {
-      titre, corps, donnees: { type, entite: entite || '', entite_id: entite_id || '' },
+      titre, corps, donnees: { type, entite: entite || '', entite_id: entite_id || '', notif_id: notif?.id || '' },
     }).catch((e) => console.error('[notifications:push-resident]', e.message));
 
     return { inseree: true };
@@ -80,4 +89,4 @@ async function creerNotifResident(campingId, residentId, {
   }
 }
 
-module.exports = { creerNotifsStaff, creerNotifResident };
+module.exports = { creerNotifsStaff, creerNotifResident, membresNotifies };
