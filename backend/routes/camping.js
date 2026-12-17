@@ -23,6 +23,57 @@ router.get('/', async (req, res) => {
   } catch (e) { console.error('[camping:get]', e.message); res.status(500).json({ error: 'Erreur serveur' }); }
 });
 
+// Signature et tampon du camping, posés dans le cadre « Le bailleur » des contrats.
+// Chemin rangé dans parametres.contrat_signature_path (pas de colonne dédiée).
+async function majParametres(campingId, patch) {
+  const { data } = await supabase.from('campings').select('parametres').eq('id', campingId).maybeSingle();
+  const parametres = { ...(data?.parametres || {}), ...patch };
+  for (const k of Object.keys(patch)) if (patch[k] == null) delete parametres[k];
+  const { error } = await supabase.from('campings').update({ parametres }).eq('id', campingId);
+  if (error) throw error;
+}
+
+// GET /api/camping/signature  -> URL signée (aperçu) ou null
+router.get('/signature', async (req, res) => {
+  try {
+    const { data } = await supabase.from('campings').select('parametres').eq('id', req.activeCampingId).maybeSingle();
+    const path = data?.parametres?.contrat_signature_path;
+    res.json({ url: path ? await signedUrl(path, 300) : null });
+  } catch (e) { console.error('[camping:signature:get]', e.message); res.status(500).json({ error: 'Erreur serveur' }); }
+});
+
+// POST /api/camping/signature  (image, admin) — mise au propre en PNG
+router.post('/signature', requireRole('admin'), upload.single('file'), async (req, res) => {
+  try {
+    if (!req.file) return res.status(400).json({ error: 'Fichier manquant (champ "file")' });
+    let png;
+    try {
+      png = await sharp(req.file.buffer).rotate()
+        .resize({ width: 900, height: 450, fit: 'inside', withoutEnlargement: true })
+        .flatten({ background: '#ffffff' })
+        .png().toBuffer();
+    } catch (_) {
+      return res.status(400).json({ error: 'Image illisible. Utilisez une photo ou un scan en PNG ou JPEG.' });
+    }
+    if (!canEmbedImage(png)) return res.status(400).json({ error: 'Image non exploitable sur les contrats.' });
+    const path = `signatures/${req.activeCampingId}.png`;
+    const { error: upErr } = await supabase.storage.from(BUCKET).upload(path, png, { contentType: 'image/png', upsert: true });
+    if (upErr) throw upErr;
+    await majParametres(req.activeCampingId, { contrat_signature_path: path });
+    await writeAudit(req, { action: 'update', entite: 'campings', entite_id: req.activeCampingId, apres: { contrat_signature_path: path } });
+    res.json({ ok: true, url: await signedUrl(path, 300) });
+  } catch (e) { console.error('[camping:signature]', e.message); res.status(500).json({ error: 'Erreur serveur' }); }
+});
+
+// DELETE /api/camping/signature  (admin)
+router.delete('/signature', requireRole('admin'), async (req, res) => {
+  try {
+    await majParametres(req.activeCampingId, { contrat_signature_path: null });
+    await writeAudit(req, { action: 'delete', entite: 'campings', entite_id: req.activeCampingId, avant: { contrat_signature: true } });
+    res.json({ ok: true });
+  } catch (e) { console.error('[camping:signature:delete]', e.message); res.status(500).json({ error: 'Erreur serveur' }); }
+});
+
 // GET /api/camping/logo  -> URL signée du logo (aperçu)
 router.get('/logo', async (req, res) => {
   try {

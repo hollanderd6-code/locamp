@@ -3,6 +3,8 @@ const multer = require('multer');
 const { supabase } = require('../lib/supabase');
 const { writeAudit } = require('../lib/audit');
 const { auth, campingScope, requireRole } = require('../middleware/auth');
+const { variablesContrat, contexteContrat } = require('../lib/contrat-variables');
+const { buildContratPdf, mergeClauses } = require('../lib/pdf');
 
 const router = express.Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 15 * 1024 * 1024 } });
@@ -41,6 +43,62 @@ router.put('/:id', requireRole('admin', 'gestionnaire'), async (req, res) => {
     await writeAudit(req, { action: 'update', entite: 'contrat_modeles', entite_id: data.id, apres: data });
     res.json({ modele: data });
   } catch (e) { console.error('[modeles:update]', e.message); res.status(500).json({ error: 'Erreur serveur' }); }
+});
+
+// Résident servant d'exemple : celui demandé, sinon le premier résident actif
+// qui a un emplacement (l'aperçu montre alors de vraies valeurs).
+async function residentExemple(campingId, residentId) {
+  let q = supabase.from('residents')
+    .select('id,civilite,nom,prenom,date_naissance,adresse,adresse_cp,adresse_ville,email,telephone,emplacement_id,foyer,facturation')
+    .eq('camping_id', campingId);
+  q = residentId ? q.eq('id', residentId) : q.eq('actif', true).not('emplacement_id', 'is', null).order('nom');
+  const { data } = await q.limit(1);
+  const resident = (data && data[0]) || null;
+  let emplacement = null;
+  if (resident && resident.emplacement_id) {
+    const { data: e } = await supabase.from('emplacements').select('id,numero,secteur,type,meta')
+      .eq('camping_id', campingId).eq('id', resident.emplacement_id).maybeSingle();
+    emplacement = e || null;
+  }
+  return { resident, emplacement };
+}
+
+// GET /api/contrat-modeles/variables  -> variables disponibles (libellé + valeur d'exemple)
+router.get('/variables', async (req, res) => {
+  try {
+    const { data: camp } = await supabase.from('campings').select('nom,raison_sociale,adresse,siret,parametres')
+      .eq('id', req.activeCampingId).maybeSingle();
+    const { resident, emplacement } = await residentExemple(req.activeCampingId, req.query.resident_id);
+    const an = new Date().getFullYear();
+    const variables = variablesContrat({
+      camping: camp || {}, parametres: camp?.parametres || {}, resident, emplacement,
+      contrat: { numero: `C-${an}-0001`, date_debut: `${an}-01-01`, date_fin: `${an}-12-31` },
+    });
+    res.json({ variables, exemple: resident ? [resident.prenom, resident.nom].filter(Boolean).join(' ') : null });
+  } catch (e) { console.error('[modeles:variables]', e.message); res.status(500).json({ error: 'Erreur serveur' }); }
+});
+
+// POST /api/contrat-modeles/apercu  { clauses, type, resident_id? }  -> PDF d'aperçu
+// (rien n'est enregistré). Rempli avec un vrai résident pour juger le rendu.
+router.post('/apercu', requireRole('admin', 'gestionnaire'), async (req, res) => {
+  try {
+    const { imagesCamping, estComplet } = require('./contrats');
+    const { data: camp } = await supabase.from('campings').select('id,nom,raison_sociale,adresse,siret,tva,telephone,email,logo_path,parametres')
+      .eq('id', req.activeCampingId).maybeSingle();
+    const { resident, emplacement } = await residentExemple(req.activeCampingId, req.body?.resident_id);
+    const an = new Date().getFullYear();
+    const contrat = { numero: 'APERÇU', date_debut: `${an}-01-01`, date_fin: `${an}-12-31`, montant_mensuel: 0 };
+    contrat.clauses = mergeClauses(String(req.body?.clauses || ''), contexteContrat({
+      camping: camp || {}, parametres: camp?.parametres || {}, resident, emplacement, contrat,
+    }));
+    const pdf = await buildContratPdf({
+      camping: await imagesCamping(camp || {}), resident: resident || {}, emplacement: emplacement || {}, contrat,
+      texteComplet: estComplet({ type: req.body?.type || 'complet' }),
+    });
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', 'inline; filename="Apercu contrat.pdf"');
+    res.send(pdf);
+  } catch (e) { console.error('[modeles:apercu]', e.message); res.status(500).json({ error: 'Erreur serveur' }); }
 });
 
 // POST /api/contrat-modeles/importer  (PDF -> texte -> modèle brouillon)

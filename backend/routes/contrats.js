@@ -2,7 +2,8 @@ const express = require('express');
 const crypto = require('crypto');
 const { supabase } = require('../lib/supabase');
 const { writeAudit } = require('../lib/audit');
-const { uploadDocument, signedUrl, removeDocument } = require('../lib/storage');
+const { uploadDocument, signedUrl, removeDocument, downloadDocument } = require('../lib/storage');
+const { contexteContrat } = require('../lib/contrat-variables');
 const { buildContratPdf, mergeClauses } = require('../lib/pdf');
 const { auth, campingScope, requireRole } = require('../middleware/auth');
 
@@ -14,21 +15,40 @@ router.use(auth, campingScope);
 
 const sha256 = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
 
+// Logo et signature/tampon du camping, pour les PDF (absents : ignorés).
+async function imagesCamping(camping) {
+  const lire = (p) => (p ? downloadDocument(p).catch((e) => { console.error('[contrat:image]', e.message); return null; }) : null);
+  // Seul le fichier déposé par ce camping est accepté (le chemin vit dans des paramètres modifiables).
+  const sig = camping.parametres?.contrat_signature_path;
+  const [logo, signature] = await Promise.all([lire(camping.logo_path), lire(camping.id && sig === `signatures/${camping.id}.png` ? sig : null)]);
+  return { ...camping, logo, signature };
+}
+
+// Un modèle « complet » (contrat importé) remplace le contrat standard ;
+// sinon ses clauses s'ajoutent au contrat standard.
+const estComplet = (modele) => !!modele && ['importe', 'complet'].includes(modele.type);
+
 // Charge le contrat + camping + resident + emplacement (pour le PDF)
 async function loadFullContrat(campingId, id) {
   const { data: contrat } = await supabase.from('contrats').select('*')
     .eq('camping_id', campingId).eq('id', id).maybeSingle();
   if (!contrat) return null;
-  const [camping, resident, emplacement] = await Promise.all([
-    supabase.from('campings').select('nom,raison_sociale,adresse,siret,tva').eq('id', campingId).maybeSingle(),
+  const [camping, resident, emplacement, modele] = await Promise.all([
+    supabase.from('campings').select('id,nom,raison_sociale,adresse,siret,tva,telephone,email,logo_path,parametres').eq('id', campingId).maybeSingle(),
     contrat.resident_id
-      ? supabase.from('residents').select('civilite,nom,prenom,date_naissance,adresse,email,telephone').eq('id', contrat.resident_id).maybeSingle()
+      ? supabase.from('residents').select('civilite,nom,prenom,date_naissance,adresse,adresse_cp,adresse_ville,email,telephone').eq('id', contrat.resident_id).maybeSingle()
       : Promise.resolve({ data: {} }),
     contrat.emplacement_id
       ? supabase.from('emplacements').select('numero,secteur,type').eq('id', contrat.emplacement_id).maybeSingle()
       : Promise.resolve({ data: {} }),
+    contrat.modele_id
+      ? supabase.from('contrat_modeles').select('type').eq('id', contrat.modele_id).maybeSingle()
+      : Promise.resolve({ data: null }),
   ]);
-  return { contrat, camping: camping.data || {}, resident: resident.data || {}, emplacement: emplacement.data || {} };
+  return {
+    contrat, camping: await imagesCamping(camping.data || {}), resident: resident.data || {},
+    emplacement: emplacement.data || {}, texteComplet: estComplet(modele.data),
+  };
 }
 
 // Génère un numéro C-AAAA-NNNN séquentiel par camping et par année
@@ -42,8 +62,8 @@ async function nextNumero(campingId) {
 
 // (Re)génère le PDF non signé, calcule l'empreinte, met à jour le contrat.
 async function genererPdfNonSigne(full) {
-  const { contrat, camping, resident, emplacement } = full;
-  const pdf = await buildContratPdf({ camping, resident, emplacement, contrat, signature: null });
+  const { contrat } = full;
+  const pdf = await buildContratPdf({ ...full, signature: null });
   const hash = sha256(pdf);
   const path = `contrats/${contrat.camping_id}/${contrat.id}/contrat.pdf`;
   // upsert : on retire l'ancien puis on remet
@@ -86,27 +106,26 @@ router.post('/', requireRole('admin', 'gestionnaire'), async (req, res) => {
 
     // résident + emplacement du camping
     const { data: resident } = await supabase.from('residents')
-      .select('id,nom,prenom,civilite,adresse,email,telephone,date_naissance,emplacement_id')
+      .select('id,nom,prenom,civilite,adresse,adresse_cp,adresse_ville,email,telephone,date_naissance,emplacement_id,foyer,facturation')
       .eq('camping_id', req.activeCampingId).eq('id', resident_id).maybeSingle();
     if (!resident) return res.status(404).json({ error: 'Résident introuvable' });
     const empId = emplacement_id || resident.emplacement_id || null;
 
-    // clauses depuis le modèle, fusionnées
+    // clauses depuis le modèle, complétées avec la fiche du résident et son tarif
+    const numero = await nextNumero(req.activeCampingId);
     let clauses = '';
     if (modele_id) {
-      const { data: modele } = await supabase.from('contrat_modeles').select('clauses')
-        .eq('camping_id', req.activeCampingId).eq('id', modele_id).maybeSingle();
-      const { data: emp } = empId
-        ? await supabase.from('emplacements').select('numero,secteur').eq('id', empId).maybeSingle()
-        : { data: {} };
-      clauses = mergeClauses(modele?.clauses, {
-        nom: resident.nom, prenom: resident.prenom,
-        emplacement: emp?.numero, secteur: emp?.secteur,
-        montant: montant_mensuel, date_debut, date_fin,
-      });
+      const [{ data: modele }, { data: emp }, { data: camp }] = await Promise.all([
+        supabase.from('contrat_modeles').select('clauses').eq('camping_id', req.activeCampingId).eq('id', modele_id).maybeSingle(),
+        empId ? supabase.from('emplacements').select('id,numero,secteur,type,meta').eq('camping_id', req.activeCampingId).eq('id', empId).maybeSingle() : Promise.resolve({ data: null }),
+        supabase.from('campings').select('nom,raison_sociale,adresse,siret,parametres').eq('id', req.activeCampingId).maybeSingle(),
+      ]);
+      clauses = mergeClauses(modele?.clauses, contexteContrat({
+        camping: camp || {}, parametres: camp?.parametres || {}, resident: { ...resident, emplacement_id: empId }, emplacement: emp,
+        contrat: { numero, date_debut, date_fin, montant_mensuel },
+      }));
     }
 
-    const numero = await nextNumero(req.activeCampingId);
     const { data: contrat, error } = await supabase.from('contrats').insert({
       camping_id: req.activeCampingId, resident_id, emplacement_id: empId, modele_id: modele_id || null,
       numero, date_debut: date_debut || null, date_fin: date_fin || null,
@@ -413,3 +432,5 @@ router.delete('/:id', requireRole('admin', 'gestionnaire'), async (req, res) => 
 });
 
 module.exports = router;
+module.exports.imagesCamping = imagesCamping;
+module.exports.estComplet = estComplet;
