@@ -2,7 +2,7 @@ const express = require('express');
 const { supabase } = require('../lib/supabase');
 const { writeAudit } = require('../lib/audit');
 const { signedUrl } = require('../lib/storage');
-const { runFacturationMensuelle, runFacturationResident, emettreFacture, creerFacture, genererPdfFacture, envoyerFactureEmail, currentPeriode } = require('../lib/facturation');
+const { runFacturationMensuelle, runFacturationResident, emettreFacture, creerFacture, genererPdfFacture, envoyerFactureEmail, currentPeriode, facturationDepuisTarif, compositionFoyer } = require('../lib/facturation');
 const { auth, campingScope, requireRole } = require('../middleware/auth');
 
 const router = express.Router();
@@ -121,6 +121,95 @@ router.post('/run-mensuel', requireRole('admin', 'gestionnaire'), async (req, re
   } catch (e) { console.error('[factures:run]', e.message); res.status(500).json({ error: 'Erreur serveur' }); }
 });
 
+// --- Tarif du camping (parametres.tarif_mensuel) + composition des foyers ---
+// Un seul tarif pour tout le camping ; chaque résident d'un emplacement sans
+// tarif propre ni modèle de logement est facturé ainsi, selon son foyer.
+const r2 = (n) => Math.round(Number(n || 0) * 100) / 100;
+const entier = (v, min) => { const x = Math.floor(Number(v)); return Number.isFinite(x) && x >= min ? Math.min(x, 20) : min; };
+
+function tarifPropre(b) {
+  const s = b.supplements || {};
+  return {
+    actif: b.actif !== false,
+    loyer: r2(b.loyer),
+    tva: [0, 5.5, 10, 20].includes(Number(b.tva)) ? Number(b.tva) : 10,
+    lignes: (Array.isArray(b.lignes) ? b.lignes : []).slice(0, 10)
+      .map((l) => ({ designation: String(l.designation || '').slice(0, 120).trim(), pu_ttc: r2(l.pu_ttc) }))
+      .filter((l) => l.designation && l.pu_ttc > 0),
+    supplements: { adulte: r2(s.adulte), enfant: r2(s.enfant), animal: r2(s.animal) },
+  };
+}
+
+// GET /api/factures/tarif-camping -> { tarif, residents:[{id,nom,prenom,emplacement,adultes,enfants,animaux,source,total}] }
+router.get('/tarif-camping', async (req, res) => {
+  try {
+    const [campR, resR, empR] = await Promise.all([
+      supabase.from('campings').select('parametres').eq('id', req.activeCampingId).maybeSingle(),
+      supabase.from('residents').select('id,nom,prenom,foyer,facturation,emplacement_id')
+        .eq('camping_id', req.activeCampingId).eq('actif', true),
+      supabase.from('emplacements').select('id,numero,meta').eq('camping_id', req.activeCampingId),
+    ]);
+    if (resR.error) throw resR.error;
+    const tarif = campR.data?.parametres?.tarif_mensuel || null;
+    const emps = {}; (empR.data || []).forEach((e) => { emps[e.id] = e; });
+    const residents = (resR.data || []).filter((r) => r.emplacement_id).map((r) => {
+      const own = r.facturation || {};
+      const aOwn = Number(own.loyer_mensuel || 0) > 0 || (own.lignes || []).length > 0;
+      const modele = !aOwn && emps[r.emplacement_id]?.meta?.facture_type_id;
+      const f = !aOwn && !modele ? facturationDepuisTarif(tarif, r) : null;
+      const total = f ? r2(f.loyer_mensuel + f.lignes.reduce((s, l) => s + l.quantite * l.pu_ttc, 0)) : null;
+      return {
+        id: r.id, nom: r.nom, prenom: r.prenom, emplacement: emps[r.emplacement_id]?.numero ?? null,
+        ...compositionFoyer(r),
+        source: aOwn ? 'resident' : modele ? 'modele' : 'camping', total,
+      };
+    }).sort((a, b) => String(a.emplacement ?? '').localeCompare(String(b.emplacement ?? ''), 'fr', { numeric: true }));
+    res.json({ tarif, residents });
+  } catch (e) { console.error('[factures:tarif-get]', e.message); res.status(500).json({ error: 'Erreur serveur' }); }
+});
+
+// PUT /api/factures/tarif-camping { tarif?, foyers?:[{id,adultes,enfants,animaux}] }
+router.put('/tarif-camping', requireRole('admin', 'gestionnaire'), async (req, res) => {
+  try {
+    const b = req.body || {};
+    let tarif;
+    if (b.tarif) {
+      tarif = tarifPropre(b.tarif);
+      if (tarif.actif && !(tarif.loyer > 0)) return res.status(400).json({ error: 'Indiquez le prix de la parcelle.' });
+      const { data: c } = await supabase.from('campings').select('parametres').eq('id', req.activeCampingId).maybeSingle();
+      const avant = c?.parametres?.tarif_mensuel || null;
+      const parametres = { ...(c?.parametres || {}), tarif_mensuel: tarif };
+      const { error } = await supabase.from('campings').update({ parametres }).eq('id', req.activeCampingId);
+      if (error) throw error;
+      await writeAudit(req, { action: 'update', entite: 'campings', entite_id: req.activeCampingId,
+        avant: { tarif_mensuel: avant }, apres: { tarif_mensuel: tarif } });
+    }
+    let foyers = 0;
+    const liste = (Array.isArray(b.foyers) ? b.foyers : []).slice(0, 1000);
+    if (liste.length) {
+      const ids = liste.map((f) => f.id).filter(Boolean);
+      const { data: actuels, error } = await supabase.from('residents').select('id,foyer')
+        .eq('camping_id', req.activeCampingId).in('id', ids);
+      if (error) throw error;
+      const parId = {}; (actuels || []).forEach((r) => { parId[r.id] = r; });
+      for (const f of liste) {
+        const r = parId[f.id];
+        if (!r) continue;
+        const avant = r.foyer || {};
+        const apres = { ...avant, adultes: entier(f.adultes, 1), enfants: entier(f.enfants, 0), animaux: entier(f.animaux, 0) };
+        if (apres.adultes === avant.adultes && apres.enfants === avant.enfants && apres.animaux === avant.animaux) continue;
+        const { error: e2 } = await supabase.from('residents').update({ foyer: apres })
+          .eq('camping_id', req.activeCampingId).eq('id', r.id);
+        if (e2) throw e2;
+        await writeAudit(req, { action: 'update', entite: 'residents', entite_id: r.id,
+          avant: { foyer: avant }, apres: { foyer: apres } });
+        foyers++;
+      }
+    }
+    res.json({ ok: true, tarif: tarif || undefined, foyers });
+  } catch (e) { console.error('[factures:tarif-put]', e.message); res.status(500).json({ error: 'Erreur serveur' }); }
+});
+
 // --- Configuration de facturation d'un résident (loyer + lignes récurrentes) ---
 // Vit sur le RÉSIDENT (et non le contrat) : les tarifs évoluent, le contrat signé est figé.
 
@@ -151,6 +240,12 @@ router.get('/config/:resident_id', async (req, res) => {
         };
         source = 'modele';
       }
+    }
+    if (source === 'aucun' && data.emplacement_id) {
+      const { data: camp } = await supabase.from('campings').select('parametres').eq('id', req.activeCampingId).maybeSingle();
+      const { data: r } = await supabase.from('residents').select('foyer').eq('id', data.id).maybeSingle();
+      const f = facturationDepuisTarif(camp?.parametres?.tarif_mensuel, { ...data, foyer: r?.foyer });
+      if (f) { effective = f; source = 'camping'; }
     }
     res.json({ facturation: own, effective, source, modele });
   } catch (e) {

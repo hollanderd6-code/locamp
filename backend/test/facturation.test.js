@@ -106,3 +106,41 @@ test('PÉRIODE — une facture du mois émise avant le marqueur est reconnue', (
   const ancienne = [{ designation: 'Loyer emplacement — Décembre 2026', quantite: 1, pu_ht: 400 }];
   assert.equal(estFactureDePeriode({ lignes: ancienne }, '2026-12'), true);
 });
+
+// --- Tarif du camping, selon le foyer ---
+const { resoudreFacturation } = require('../lib/facturation');
+const TARIF = {
+  actif: true, loyer: 374, tva: 10,
+  lignes: [{ designation: 'Forfait Confort', pu_ttc: 3.05 }, { designation: 'Redevance ordures ménagères', pu_ttc: 17.5 }],
+  supplements: { adulte: 63.5, enfant: 27, animal: 9.5 },
+};
+const totalMois = (resident) => {
+  const r = { emplacement_id: 'e1', ...resident };
+  r.facturation = resoudreFacturation(r, { meta: {} }, { tarif_mensuel: TARIF });
+  return computeTotals(buildLignes(null, r, '2027-01', {}));
+};
+
+test('tarif du camping : une personne = parcelle + forfait + ordures, TVA 10 %', () => {
+  const t = totalMois({ foyer: {} });
+  assert.equal(t.total_ttc, 394.55);
+  assert.deepEqual(t.lignes.map((l) => l.taux_tva), [10, 10, 10]);
+});
+
+test('tarif du camping : 2 adultes, 1 enfant, 2 animaux', () => {
+  const t = totalMois({ foyer: { adultes: 2, enfants: 1, animaux: 2 } });
+  assert.equal(t.total_ttc, 394.55 + 63.5 + 27 + 19);
+  const animal = t.lignes.find((l) => l.designation.startsWith('Animal'));
+  assert.equal(animal.quantite, 2);
+});
+
+test('tarif du camping : un tarif propre au résident reste prioritaire', () => {
+  const t = totalMois({ foyer: { adultes: 3 }, facturation: { loyer_mensuel: 300, lignes: [] } });
+  assert.equal(t.total_ttc, 300);
+});
+
+test('tarif du camping : sans emplacement ou tarif inactif, rien', () => {
+  const r = { foyer: {} };
+  assert.deepEqual(resoudreFacturation(r, null, { tarif_mensuel: TARIF }), {});
+  const r2 = { emplacement_id: 'e1', foyer: {} };
+  assert.deepEqual(resoudreFacturation(r2, { meta: {} }, { tarif_mensuel: { ...TARIF, actif: false } }), {});
+});

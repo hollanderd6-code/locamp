@@ -176,11 +176,42 @@ function buildLignes(contrat, resident, periode, parametres) {
   return lignes;
 }
 
+// Composition du foyer utile au tarif : adultes (1 au moins), enfants de
+// moins de 7 ans, animaux. Stockée dans residents.foyer.
+function compositionFoyer(resident) {
+  const f = (resident && resident.foyer) || {};
+  const n = (v, min) => { const x = Math.floor(Number(v)); return Number.isFinite(x) && x >= min ? Math.min(x, 20) : min; };
+  return { adultes: n(f.adultes, 1), enfants: n(f.enfants, 0), animaux: n(f.animaux, 0) };
+}
+
+// Tarif du camping (parametres.tarif_mensuel), appliqué à chaque résident
+// d'un emplacement : loyer pour une personne, lignes fixes, puis suppléments
+// selon le foyer (adulte au-delà du premier, enfant, animal). Prix TTC.
+function facturationDepuisTarif(tarif, resident) {
+  if (!tarif || !tarif.actif || !(Number(tarif.loyer) > 0)) return null;
+  const tva = Number(tarif.tva || 0);
+  const lignes = (Array.isArray(tarif.lignes) ? tarif.lignes : [])
+    .filter((l) => l && l.designation && Number(l.pu_ttc) > 0)
+    .map((l) => ({ designation: l.designation, quantite: 1, pu_ttc: Number(l.pu_ttc), taux_tva: tva, prorata: true }));
+  const foyer = compositionFoyer(resident);
+  const s = tarif.supplements || {};
+  const sup = [
+    ['Personne supplémentaire', Number(s.adulte), foyer.adultes - 1],
+    ['Enfant de moins de 7 ans', Number(s.enfant), foyer.enfants],
+    ['Animal domestique', Number(s.animal), foyer.animaux],
+  ];
+  for (const [designation, pu, q] of sup) {
+    if (pu > 0 && q > 0) lignes.push({ designation, quantite: q, pu_ttc: pu, taux_tva: tva, prorata: true });
+  }
+  return { loyer_mensuel: Number(tarif.loyer), loyer_tva: tva, loyer_prorata: true, lignes, _tarif_camping: true };
+}
+
 // Résout la configuration de facturation applicable à un résident, dans l'ordre :
 //   1. config PROPRE du résident (tarif négocié) si elle porte un loyer ou des lignes ;
 //   2. sinon le MODÈLE de facturation rattaché à son emplacement
 //      (parametres.factures_types[], référencé par emplacement.meta.facture_type_id) — live ;
-//   3. sinon rien : buildLignes retombera sur le contrat.
+//   3. sinon le TARIF DU CAMPING (parametres.tarif_mensuel) s'il a un emplacement ;
+//   4. sinon rien : buildLignes retombera sur le contrat.
 function resoudreFacturation(resident, emplacement, parametres) {
   const own = (resident && resident.facturation) || {};
   const aOwn = Number(own.loyer_mensuel || 0) > 0 || (own.lignes || []).length > 0;
@@ -197,6 +228,10 @@ function resoudreFacturation(resident, emplacement, parametres) {
         _modele_id: t.id, _modele_nom: t.nom,
       };
     }
+  }
+  if (resident && resident.emplacement_id) {
+    const parTarif = facturationDepuisTarif(parametres && parametres.tarif_mensuel, resident);
+    if (parTarif) return parTarif;
   }
   return own;
 }
@@ -607,4 +642,4 @@ async function runFacturationMensuelle(campingId, periode) {
   return res;
 }
 
-module.exports = { estFactureDePeriode, runFacturationMensuelle, runFacturationResident, emettreFacture, creerFacture, buildLignes, computeTotals, htDepuisTtc, resoudreFacturation, genererPdfFacture, genererProformaPdf, envoyerFactureEmail, currentPeriode };
+module.exports = { estFactureDePeriode, runFacturationMensuelle, runFacturationResident, emettreFacture, creerFacture, buildLignes, computeTotals, htDepuisTtc, resoudreFacturation, facturationDepuisTarif, compositionFoyer, genererPdfFacture, genererProformaPdf, envoyerFactureEmail, currentPeriode };
