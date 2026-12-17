@@ -117,7 +117,7 @@ router.post('/', requireRole('admin', 'gestionnaire'), async (req, res) => {
     if (modele_id) {
       const [{ data: modele }, { data: emp }, { data: camp }] = await Promise.all([
         supabase.from('contrat_modeles').select('clauses').eq('camping_id', req.activeCampingId).eq('id', modele_id).maybeSingle(),
-        empId ? supabase.from('emplacements').select('id,numero,secteur,type,meta').eq('camping_id', req.activeCampingId).eq('id', empId).maybeSingle() : Promise.resolve({ data: null }),
+        empId ? supabase.from('emplacements').select('id,numero,secteur,type,meta,loyer_base').eq('camping_id', req.activeCampingId).eq('id', empId).maybeSingle() : Promise.resolve({ data: null }),
         supabase.from('campings').select('nom,raison_sociale,adresse,siret,parametres').eq('id', req.activeCampingId).maybeSingle(),
       ]);
       clauses = mergeClauses(modele?.clauses, contexteContrat({
