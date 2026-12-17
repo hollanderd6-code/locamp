@@ -102,6 +102,8 @@ function computeTotals(lignes) {
 // Le CONTRAT (optionnel) ne sert qu'aux DATES de présence, pour le prorata d'un
 // mois partiel (entrée/sortie). Sans contrat -> mois entier, résident facturable.
 function buildLignes(contrat, resident, periode, parametres) {
+  const fa = (resident && resident.facturation) || {};
+  if (fa.periodicite === 'annuel') return buildLignesAnnuel(resident, periode, parametres);
   const [y, m] = periode.split('-').map(Number);
   const dim = daysInMonth(y, m);
   const start = `${periode}-01`;
@@ -169,6 +171,44 @@ function buildLignes(contrat, resident, periode, parametres) {
         quantite: 1, pu_ht: montant, taux_tva: 0,
         origine: 'periodique',
       });
+    }
+  }
+  return lignes;
+}
+
+// Forfait ANNUEL (tarif propre au résident) : facturé une seule fois par an,
+// le mois choisi (facturation.mois_annuel, 1-12), pour les 12 mois qui
+// suivent. Les autres mois, rien. Pas de prorata. La taxe de séjour de
+// l'année y est jointe (adultes × nuits des 12 mois).
+function buildLignesAnnuel(resident, periode, parametres) {
+  const fact = resident.facturation || {};
+  const [y, m] = periode.split('-').map(Number);
+  const moisAnnuel = Math.min(12, Math.max(1, Number(fact.mois_annuel) || 1));
+  if (m !== moisAnnuel) return [];
+  const debut = `${periode}-01`;
+  const fin = `${y + 1}-${String(m).padStart(2, '0')}-01`;
+  const nuits = Math.round((new Date(fin) - new Date(debut)) / 86400000);
+  const finLabel = periodeLabel(m === 1 ? `${y}-12` : `${y + 1}-${String(m - 1).padStart(2, '0')}`);
+  const plage = `${periodeLabel(periode)} à ${finLabel}`;
+  const lignes = [];
+  const loyer = Number(fact.loyer_mensuel || 0);
+  if (loyer > 0) {
+    lignes.push({ designation: `Forfait annuel — ${plage}`, date_debut: debut, date_fin: fin, nuits,
+      quantite: 1, pu_ttc: Math.round(loyer * 100) / 100, taux_tva: Number(fact.loyer_tva || 0), origine: 'periodique' });
+  }
+  for (const r of (fact.lignes || [])) {
+    const pu = Number(r.pu_ttc || 0);
+    if (!r.designation || pu === 0) continue;
+    lignes.push({ designation: `${r.designation} — ${plage}`, date_debut: debut, date_fin: fin, nuits,
+      quantite: Number(r.quantite || 1), pu_ttc: Math.round(pu * 100) / 100, taux_tva: Number(r.taux_tva || 0), origine: 'periodique' });
+  }
+  const ts = parametres?.taxe_sejour;
+  if (lignes.length && ts && ts.actif && Number(ts.tarif_nuit_personne) > 0) {
+    const { personnes } = taxeSejourResident(resident, periode, nuits);
+    const montant = Math.round(Number(ts.tarif_nuit_personne) * personnes * nuits * 100) / 100;
+    if (montant > 0) {
+      lignes.push({ designation: `Taxe de séjour (${personnes} pers. × ${nuits} nuits)`, date_debut: debut, date_fin: fin, nuits,
+        quantite: 1, pu_ht: montant, taux_tva: 0, origine: 'periodique' });
     }
   }
   return lignes;
