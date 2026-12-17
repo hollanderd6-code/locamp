@@ -193,3 +193,17 @@ test('nom du fichier PDF : numéro de facture, avoir, proforma', () => {
   assert.equal(nomFichierFacture({ statut: 'brouillon', periode: '2027-01' }, { nom: 'Dupont', prenom: 'Marie' }), 'Proforma Dupont Marie janvier 2027.pdf');
   assert.equal(nomFichierFacture({ statut: 'brouillon', periode: '2027-02' }, { nom: 'Lefèvre' }), 'Proforma Lefevre fevrier 2027.pdf');
 });
+
+test('PDF : SIRET lisible, n° de proforma, pied de page légal', () => {
+  const { fmtSiret, refProforma, piedLegal } = require('../lib/pdf');
+  assert.equal(fmtSiret('50453771300035'), '504 537 713 00035');
+  assert.equal(fmtSiret('504537713'), '504 537 713');
+  assert.equal(refProforma({ periode: '2027-01' }, { emplacement: '106' }), 'PRO-202701-106');
+  assert.equal(refProforma({ date_emission: '2026-12-17' }, {}), 'PRO-20261217');
+  const p = piedLegal({ raison_sociale: 'SAS X', adresse: '1 rue A 95270 Asnières', siret: '50453771300035', tva: 'FR28504537713' },
+    { mentions_societe: 'SAS au capital de 200 000 €', code_naf: '5530Z', regime_tva: 'TVA acquittée sur les encaissements' });
+  assert.equal(p.length, 3);
+  assert.match(p[0], /Asnières, France$/);
+  assert.match(p[1], /SIRET 504 537 713 00035 .*TVA intracom\. FR28504537713/);
+  assert.match(p[2], /Code NAF 5530Z .*encaissements/);
+});
