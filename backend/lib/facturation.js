@@ -243,8 +243,22 @@ function compositionFoyer(resident) {
 // Tarif du camping (parametres.tarif_mensuel), appliqué à chaque résident
 // d'un emplacement : loyer pour une personne, lignes fixes, puis suppléments
 // selon le foyer (adulte au-delà du premier, enfant, animal). Prix TTC.
-function facturationDepuisTarif(tarif, resident) {
-  if (!tarif || !tarif.actif || !(Number(tarif.loyer) > 0)) return null;
+// Loyer propre à une parcelle (« Loyer de base » de l'emplacement), s'il y en a un.
+function loyerParcelle(emplacement) {
+  const v = Number(emplacement && emplacement.loyer_base);
+  return v > 0 ? Math.round(v * 100) / 100 : 0;
+}
+
+// Le loyer de la parcelle, s'il est renseigné, remplace le « prix de la
+// parcelle » du tarif ; forfaits et suppléments restent ceux du tarif.
+function facturationDepuisTarif(tarif, resident, emplacement = null) {
+  const parcelle = loyerParcelle(emplacement);
+  if (parcelle > 0 && !(tarif && tarif.actif)) {
+    // Pas de tarif du camping actif : le loyer de la parcelle seul (TVA hébergement 10 %).
+    const tva = tarif && tarif.tva != null && tarif.tva !== '' ? Number(tarif.tva) : 10;
+    return { loyer_mensuel: parcelle, loyer_tva: tva, loyer_prorata: true, lignes: [], _tarif_camping: true, _loyer_parcelle: true };
+  }
+  if (!tarif || !tarif.actif || !(parcelle > 0 || Number(tarif.loyer) > 0)) return null;
   const tva = Number(tarif.tva || 0);
   const lignes = (Array.isArray(tarif.lignes) ? tarif.lignes : [])
     .filter((l) => l && l.designation && Number(l.pu_ttc) > 0)
@@ -259,14 +273,18 @@ function facturationDepuisTarif(tarif, resident) {
   for (const [designation, pu, q] of sup) {
     if (pu > 0 && q > 0) lignes.push({ designation, quantite: q, pu_ttc: pu, taux_tva: tva, prorata: true });
   }
-  return { loyer_mensuel: Number(tarif.loyer), loyer_tva: tva, loyer_prorata: true, lignes, _tarif_camping: true };
+  return {
+    loyer_mensuel: parcelle > 0 ? parcelle : Number(tarif.loyer), loyer_tva: tva, loyer_prorata: true, lignes,
+    _tarif_camping: true, ...(parcelle > 0 ? { _loyer_parcelle: true } : {}),
+  };
 }
 
 // Résout la configuration de facturation applicable à un résident, dans l'ordre :
 //   1. config PROPRE du résident (tarif négocié) si elle porte un loyer ou des lignes ;
 //   2. sinon le MODÈLE de facturation rattaché à son emplacement
 //      (parametres.factures_types[], référencé par emplacement.meta.facture_type_id) — live ;
-//   3. sinon le TARIF DU CAMPING (parametres.tarif_mensuel) s'il a un emplacement ;
+//   3. sinon le TARIF DU CAMPING (parametres.tarif_mensuel) s'il a un emplacement,
+//      avec le loyer propre de la parcelle (emplacement.loyer_base) s'il existe ;
 //   4. sinon rien : buildLignes retombera sur le contrat.
 function resoudreFacturation(resident, emplacement, parametres) {
   const own = (resident && resident.facturation) || {};
@@ -286,7 +304,7 @@ function resoudreFacturation(resident, emplacement, parametres) {
     }
   }
   if (resident && resident.emplacement_id) {
-    const parTarif = facturationDepuisTarif(parametres && parametres.tarif_mensuel, resident);
+    const parTarif = facturationDepuisTarif(parametres && parametres.tarif_mensuel, resident, emplacement);
     if (parTarif) return parTarif;
   }
   return own;
@@ -591,7 +609,7 @@ async function runFacturationResident(campingId, residentId, periode) {
   // pour qu'un logement doté d'un modèle soit facturable sans config propre au résident.
   let emplacement = null;
   if (resident.emplacement_id) {
-    const { data: emp } = await supabase.from('emplacements').select('meta')
+    const { data: emp } = await supabase.from('emplacements').select('meta,loyer_base')
       .eq('camping_id', campingId).eq('id', resident.emplacement_id).maybeSingle();
     emplacement = emp || null;
   }
@@ -740,7 +758,7 @@ async function runFacturationMensuelle(campingId, periode) {
   if (error) throw error;
 
   // Modèles de facturation par emplacement (résolution live du "montant type" du logement).
-  const { data: emps } = await supabase.from('emplacements').select('id,meta').eq('camping_id', campingId);
+  const { data: emps } = await supabase.from('emplacements').select('id,meta,loyer_base').eq('camping_id', campingId);
   const empMap = {}; (emps || []).forEach((e) => { empMap[e.id] = e; });
 
   const { data: contrats } = await supabase.from('contrats').select('*')
@@ -775,4 +793,5 @@ async function runFacturationMensuelle(campingId, periode) {
   return res;
 }
 
-module.exports = { estFactureDePeriode, runFacturationMensuelle, runFacturationResident, emettreFacture, creerFacture, buildLignes, computeTotals, htDepuisTtc, resoudreFacturation, facturationDepuisTarif, compositionFoyer, taxeSejourResident, genererPdfFacture, genererProformaPdf, envoyerFactureEmail, currentPeriode, lignePrestation, ajouterPrestationsAuBrouillon, brouillonDuResident, retirerPrestationDuBrouillon, nomFichierFacture };
+module.exports = {
+  loyerParcelle, estFactureDePeriode, runFacturationMensuelle, runFacturationResident, emettreFacture, creerFacture, buildLignes, computeTotals, htDepuisTtc, resoudreFacturation, facturationDepuisTarif, compositionFoyer, taxeSejourResident, genererPdfFacture, genererProformaPdf, envoyerFactureEmail, currentPeriode, lignePrestation, ajouterPrestationsAuBrouillon, brouillonDuResident, retirerPrestationDuBrouillon, nomFichierFacture };

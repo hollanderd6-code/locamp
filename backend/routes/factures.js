@@ -2,7 +2,7 @@ const express = require('express');
 const { supabase } = require('../lib/supabase');
 const { writeAudit } = require('../lib/audit');
 const { signedUrl } = require('../lib/storage');
-const { runFacturationMensuelle, runFacturationResident, emettreFacture, creerFacture, genererPdfFacture, envoyerFactureEmail, currentPeriode, ajouterPrestationsAuBrouillon, nomFichierFacture, facturationDepuisTarif, compositionFoyer, taxeSejourResident } = require('../lib/facturation');
+const { runFacturationMensuelle, runFacturationResident, emettreFacture, creerFacture, genererPdfFacture, envoyerFactureEmail, currentPeriode, ajouterPrestationsAuBrouillon, nomFichierFacture, facturationDepuisTarif, loyerParcelle, compositionFoyer, taxeSejourResident } = require('../lib/facturation');
 const { auth, campingScope, requireRole } = require('../middleware/auth');
 
 const router = express.Router();
@@ -147,7 +147,7 @@ router.get('/tarif-camping', async (req, res) => {
       supabase.from('campings').select('parametres').eq('id', req.activeCampingId).maybeSingle(),
       supabase.from('residents').select('id,nom,prenom,foyer,facturation,emplacement_id')
         .eq('camping_id', req.activeCampingId).eq('actif', true),
-      supabase.from('emplacements').select('id,numero,meta').eq('camping_id', req.activeCampingId),
+      supabase.from('emplacements').select('id,numero,meta,loyer_base').eq('camping_id', req.activeCampingId),
     ]);
     if (resR.error) throw resR.error;
     const tarif = campR.data?.parametres?.tarif_mensuel || null;
@@ -156,12 +156,13 @@ router.get('/tarif-camping', async (req, res) => {
       const own = r.facturation || {};
       const aOwn = Number(own.loyer_mensuel || 0) > 0 || (own.lignes || []).length > 0;
       const modele = !aOwn && emps[r.emplacement_id]?.meta?.facture_type_id;
-      const f = !aOwn && !modele ? facturationDepuisTarif(tarif, r) : null;
+      const f = !aOwn && !modele ? facturationDepuisTarif(tarif, r, emps[r.emplacement_id]) : null;
       const total = f ? r2(f.loyer_mensuel + f.lignes.reduce((s, l) => s + l.quantite * l.pu_ttc, 0)) : null;
       return {
         id: r.id, nom: r.nom, prenom: r.prenom, emplacement: emps[r.emplacement_id]?.numero ?? null,
         ...compositionFoyer(r),
         source: aOwn ? 'resident' : modele ? 'modele' : 'camping', total,
+        loyer_parcelle: loyerParcelle(emps[r.emplacement_id]) || null,
       };
     }).sort((a, b) => String(a.emplacement ?? '').localeCompare(String(b.emplacement ?? ''), 'fr', { numeric: true }));
     res.json({ tarif, residents });
@@ -302,7 +303,9 @@ router.get('/config/:resident_id', async (req, res) => {
     if (source === 'aucun' && data.emplacement_id) {
       const { data: camp } = await supabase.from('campings').select('parametres').eq('id', req.activeCampingId).maybeSingle();
       const { data: r } = await supabase.from('residents').select('foyer').eq('id', data.id).maybeSingle();
-      const f = facturationDepuisTarif(camp?.parametres?.tarif_mensuel, { ...data, foyer: r?.foyer });
+      const { data: emp } = await supabase.from('emplacements').select('meta,loyer_base')
+        .eq('camping_id', req.activeCampingId).eq('id', data.emplacement_id).maybeSingle();
+      const f = facturationDepuisTarif(camp?.parametres?.tarif_mensuel, { ...data, foyer: r?.foyer }, emp);
       if (f) { effective = f; source = 'camping'; }
     }
     // Taxe de séjour (affichage) : tarif du camping × adultes du foyer.

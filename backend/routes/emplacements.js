@@ -75,6 +75,43 @@ router.get('/carte', async (req, res) => {
   }
 });
 
+// Loyer de chaque parcelle (« Loyer de base ») : liste et mise à jour groupée,
+// pour la saisie initiale et les augmentations annuelles.
+const r2 = (n) => Math.round(Number(n) * 100) / 100;
+
+// GET /api/emplacements/tarifs -> { emplacements:[{id,numero,secteur,loyer_base,occupant,source}], tarif_camping }
+router.get('/tarifs', async (req, res) => {
+  try {
+    const [empR, resR, campR] = await Promise.all([
+      supabase.from('emplacements').select('id,numero,secteur,loyer_base,meta').eq('camping_id', req.activeCampingId),
+      supabase.from('residents').select('id,nom,prenom,emplacement_id,facturation')
+        .eq('camping_id', req.activeCampingId).eq('actif', true).not('emplacement_id', 'is', null),
+      supabase.from('campings').select('parametres').eq('id', req.activeCampingId).maybeSingle(),
+    ]);
+    if (empR.error) throw empR.error;
+    const occ = {};
+    (resR.data || []).forEach((r) => { if (!occ[r.emplacement_id]) occ[r.emplacement_id] = r; });
+    const emplacements = (empR.data || []).map((e) => {
+      const r = occ[e.id];
+      const own = r && r.facturation || {};
+      const aOwn = Number(own.loyer_mensuel || 0) > 0 || (own.lignes || []).length > 0;
+      return {
+        id: e.id, numero: e.numero, secteur: e.secteur || null,
+        loyer_base: Number(e.loyer_base) > 0 ? r2(e.loyer_base) : null,
+        occupant: r ? `${r.prenom || ''} ${r.nom || ''}`.trim() : null,
+        // Ce qui décide du loyer facturé : tarif particulier du résident,
+        // modèle du logement, sinon le loyer de la parcelle.
+        source: !r ? null : aOwn ? 'resident' : e.meta?.facture_type_id ? 'modele' : 'parcelle',
+      };
+    }).sort((a, b) => String(a.numero).localeCompare(String(b.numero), 'fr', { numeric: true }));
+    const t = campR.data?.parametres?.tarif_mensuel;
+    res.json({ emplacements, tarif_camping: t && t.actif && Number(t.loyer) > 0 ? Number(t.loyer) : null });
+  } catch (e) {
+    console.error('[emplacements:tarifs]', e.message);
+    res.status(500).json({ error: 'Erreur serveur' });
+  }
+});
+
 // GET /api/emplacements/:id  (avec résident courant)
 router.get('/:id', async (req, res) => {
   try {
@@ -137,6 +174,44 @@ router.put('/positions', requireRole('admin', 'gestionnaire'), async (req, res) 
     res.json({ updated });
   } catch (e) {
     console.error('[emplacements:positions]', e.message);
+    res.status(500).json({ error: 'Erreur serveur' });
+  }
+});
+
+// PUT /api/emplacements/tarifs { tarifs:[{id, loyer_base|null}], motif? }
+router.put('/tarifs', requireRole('admin', 'gestionnaire'), async (req, res) => {
+  try {
+    const tarifs = Array.isArray(req.body?.tarifs) ? req.body.tarifs.slice(0, 2000) : [];
+    if (!tarifs.length) return res.json({ updated: 0 });
+    for (const t of tarifs) {
+      const v = t && t.loyer_base;
+      if (!t || !t.id || (v != null && v !== '' && !(Number(v) >= 0 && Number(v) < 100000))) {
+        return res.status(400).json({ error: 'Montant invalide' });
+      }
+    }
+    const ids = tarifs.map((t) => t.id);
+    const { data: avant, error: e1 } = await supabase.from('emplacements').select('id,numero,loyer_base')
+      .eq('camping_id', req.activeCampingId).in('id', ids);
+    if (e1) throw e1;
+    const parId = {}; (avant || []).forEach((e) => { parId[e.id] = e; });
+    const changes = [];
+    for (const t of tarifs) {
+      const a = parId[t.id];
+      if (!a) continue;
+      const nouveau = t.loyer_base == null || t.loyer_base === '' ? 0 : r2(t.loyer_base);
+      if (r2(a.loyer_base || 0) === nouveau) continue;
+      const { error } = await supabase.from('emplacements').update({ loyer_base: nouveau })
+        .eq('camping_id', req.activeCampingId).eq('id', a.id);
+      if (error) throw error;
+      changes.push({ numero: a.numero, avant: r2(a.loyer_base || 0), apres: nouveau });
+    }
+    if (changes.length) {
+      await writeAudit(req, { action: 'update', entite: 'emplacements', entite_id: null,
+        apres: { loyers_maj: changes.length, motif: String(req.body?.motif || '').slice(0, 200) || null, changes } });
+    }
+    res.json({ updated: changes.length });
+  } catch (e) {
+    console.error('[emplacements:tarifs-put]', e.message);
     res.status(500).json({ error: 'Erreur serveur' });
   }
 });

@@ -56,7 +56,7 @@ async function residentExemple(campingId, residentId) {
   const resident = (data && data[0]) || null;
   let emplacement = null;
   if (resident && resident.emplacement_id) {
-    const { data: e } = await supabase.from('emplacements').select('id,numero,secteur,type,meta')
+    const { data: e } = await supabase.from('emplacements').select('id,numero,secteur,type,meta,loyer_base')
       .eq('camping_id', campingId).eq('id', resident.emplacement_id).maybeSingle();
     emplacement = e || null;
   }

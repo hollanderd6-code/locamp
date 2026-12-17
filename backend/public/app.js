@@ -204,11 +204,13 @@ window.askConfirm = (message, { titre = 'Confirmation', ok = 'Confirmer', danger
     </div>`, { onSubmit: () => true, onMount: (ov) => ov.querySelector('[data-ask-ok]')?.focus() })
     .then((v) => v === true);
 
-window.askPrompt = (message, valeur = '', { titre = '', ok = 'Valider', placeholder = '' } = {}) =>
+window.askPrompt = (message, valeur = '', { titre = '', ok = 'Valider', placeholder = '', multiligne = false } = {}) =>
   _modalBase(`
     ${titre ? `<h3 class="ask-titre">${esc(titre)}</h3>` : ''}
     <p class="ask-msg">${esc(message).replace(/\n/g, '<br>')}</p>
-    <input class="ask-input" data-ask-input value="${esc(valeur)}" placeholder="${esc(placeholder)}">
+    ${multiligne
+      ? `<textarea class="ask-input" data-ask-input rows="10" placeholder="${esc(placeholder)}" style="width:100%;font:inherit;resize:vertical">${esc(valeur)}</textarea>`
+      : `<input class="ask-input" data-ask-input value="${esc(valeur)}" placeholder="${esc(placeholder)}">`}
     <div class="ask-actions">
       <button class="btn btn-ghost" data-ask-cancel>Annuler</button>
       <button class="btn btn-primary" data-ask-ok>${esc(ok)}</button>
@@ -2548,7 +2550,9 @@ async function vueFicheClient(id) {
           <div>
             <h2 style="margin:0">Facturation récurrente</h2>
             <p class="muted" style="margin:2px 0 0;font-size:12.5px">${parTarifCamping
-              ? 'Tarif du camping, selon le foyer (Réglages › Tarif du camping). « Configurer » donne à ce résident un tarif particulier.'
+              ? (fact._loyer_parcelle
+                ? 'Loyer de sa parcelle et tarif du camping, selon le foyer (Réglages › Loyer de chaque parcelle). « Configurer » donne à ce résident un tarif particulier.'
+                : 'Tarif du camping, selon le foyer (Réglages › Tarif du camping). « Configurer » donne à ce résident un tarif particulier.')
               : fact.periodicite === 'annuel'
                 ? `<strong>Forfait annuel</strong>, facturé une fois par an en ${['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'][(Number(fact.mois_annuel) || 1) - 1]} (montants pour l'année).`
                 : 'Tarif particulier de ce résident, facturé chaque mois. Modifiable à tout moment (révision de tarif).'}</p>
@@ -5470,7 +5474,7 @@ window.nouveauContrat = async (residentId) => {
   const an = new Date().getFullYear();
   // Loyer du tarif appliqué au locataire (tarif du camping, du logement ou particulier).
   const loyerTarif = Number(cfg?.effective?.loyer_mensuel || 0);
-  const origineLoyer = cfg?.source === 'camping' ? 'tarif du camping' : cfg?.source === 'modele' ? 'tarif du logement' : 'tarif particulier';
+  const origineLoyer = cfg?.effective?._loyer_parcelle ? 'loyer de la parcelle' : cfg?.source === 'camping' ? 'tarif du camping' : cfg?.source === 'modele' ? 'tarif du logement' : 'tarif particulier';
   openDrawer(`
     <h2>Nouveau contrat — ${esc((r.prenom || '') + ' ' + r.nom)}</h2>
     <p class="muted" style="margin-top:4px">Le contrat est généré depuis le modèle (variables remplies), puis vous pourrez l\u2019envoyer en signature.</p>
@@ -6228,6 +6232,139 @@ async function chargerTarifCamping() {
   });
 }
 
+/* --- Loyer de chaque parcelle : saisie, import d'une liste, augmentation --- */
+// « 6G et 6D : 510 », « 40G 40D : 485 », « 2: 550 » -> [{numeros:['6G','6D'], montant:510}]
+function lireListeLoyers(texte) {
+  const lignes = [], erreurs = [];
+  String(texte || '').split(/\r?\n/).forEach((brut) => {
+    const l = brut.trim();
+    if (!l) return;
+    const m = l.match(/^(.+?)\s*[:=]\s*([\d\s.,]+?)\s*(?:€|eur(?:os?)?)?\s*$/i);
+    if (!m) { erreurs.push(l); return; }
+    const montant = Number(m[2].replace(/\s/g, '').replace(',', '.'));
+    const numeros = m[1].split(/\s*(?:,|;|\bet\b|&|\+|\s)\s*/i).map((s) => s.trim()).filter(Boolean);
+    if (!numeros.length || !(montant >= 0)) { erreurs.push(l); return; }
+    lignes.push({ numeros, montant: Math.round(montant * 100) / 100 });
+  });
+  return { lignes, erreurs };
+}
+const cleParcelle = (n) => String(n ?? '').trim().toUpperCase().replace(/\s+/g, '').replace(/^0+(?=\d)/, '');
+
+async function chargerLoyersParcelles() {
+  const zone = $('#loyers-parcelles');
+  if (!zone) return;
+  let d;
+  try { d = await api('/api/emplacements/tarifs'); }
+  catch (err) { zone.textContent = err.message; return; }
+  const emps = d.emplacements || [];
+  if (!emps.length) { zone.textContent = 'Aucun emplacement. Créez-les dans Carte › Emplacements.'; return; }
+  const initial = {}; emps.forEach((e) => { initial[e.id] = e.loyer_base; });
+  const SRC = { resident: 'tarif particulier du résident', modele: 'modèle du logement' };
+  const num = (v) => { const s = String(v ?? '').trim().replace(',', '.'); return s === '' ? null : Number(s); };
+  const fmt = (v) => (v == null ? '' : String(Math.round(v * 100) / 100));
+  zone.classList.remove('muted');
+  zone.innerHTML = `
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px">
+      <button type="button" class="btn btn-ghost btn-sm" id="lp-coller">Coller une liste…</button>
+      <span class="muted" style="font-size:12.5px">${d.tarif_camping ? `Sans loyer propre : ${eur(d.tarif_camping)} (tarif du camping).` : 'Aucun tarif du camping actif : une parcelle sans loyer n’est pas facturée automatiquement.'}</span>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;padding:12px;border-radius:10px;background:var(--sapin-pale, #EAF3EE);margin-bottom:12px">
+      <strong style="width:100%;font-size:13px">Augmenter les parcelles cochées</strong>
+      <label style="margin:0">Type<select id="lp-mode"><option value="pct">En pourcentage</option><option value="eur">En euros</option></select></label>
+      <label style="margin:0">Valeur<input id="lp-val" type="number" step="0.01" placeholder="3" style="width:100px"></label>
+      <label style="margin:0">Arrondi<select id="lp-arr"><option value="0.01">au centime</option><option value="1">à l’euro</option><option value="5">aux 5 €</option></select></label>
+      <button type="button" class="btn btn-ghost btn-sm" id="lp-appliquer">Calculer</button>
+      <span class="muted" id="lp-info" style="font-size:12.5px"></span>
+    </div>
+    <table><thead><tr><th style="width:34px"><input type="checkbox" id="lp-tout" title="Tout cocher"></th><th>Parcelle</th><th>Occupant</th><th class="right">Loyer actuel</th><th class="right">Nouveau loyer (€ / mois)</th></tr></thead>
+    <tbody>${emps.map((e) => `<tr data-id="${e.id}" data-num="${esc(cleParcelle(e.numero))}">
+      <td><input type="checkbox" data-coche></td>
+      <td data-l="Parcelle"><strong>${esc(String(e.numero))}</strong>${e.secteur ? ` <span class="muted">· ${esc(e.secteur)}</span>` : ''}</td>
+      <td data-l="Occupant">${e.occupant ? esc(e.occupant) : '<span class="muted">libre</span>'}${SRC[e.source] ? `<div class="muted" style="font-size:11.5px">facturé selon son ${SRC[e.source]}</div>` : ''}</td>
+      <td class="right" data-l="Loyer actuel">${e.loyer_base != null ? eur(e.loyer_base) : '<span class="muted">—</span>'}</td>
+      <td class="right" data-l="Nouveau loyer"><input type="number" step="0.01" min="0" data-loyer value="${fmt(e.loyer_base)}" style="width:110px;text-align:right"></td>
+    </tr>`).join('')}</tbody></table>
+    <div style="margin-top:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+      <button class="btn btn-primary" id="lp-enreg" disabled>Enregistrer les loyers</button>
+      <button class="btn btn-ghost btn-sm" id="lp-annuler" disabled>Annuler les changements</button>
+      <span class="muted" id="lp-compte" style="font-size:12.5px"></span>
+    </div>`;
+
+  const lignes = () => [...zone.querySelectorAll('tr[data-id]')];
+  const modifies = () => lignes().map((tr) => ({ id: tr.dataset.id, loyer_base: num(tr.querySelector('[data-loyer]').value) }))
+    .filter((x) => (x.loyer_base == null ? null : Math.round(x.loyer_base * 100) / 100) !== (initial[x.id] ?? null));
+  const maj = () => {
+    const n = modifies().length;
+    $('#lp-enreg').disabled = !n; $('#lp-annuler').disabled = !n;
+    $('#lp-compte').textContent = n ? `${n} parcelle${n > 1 ? 's' : ''} modifiée${n > 1 ? 's' : ''}, pas encore enregistrée${n > 1 ? 's' : ''}` : '';
+    lignes().forEach((tr) => {
+      const v = num(tr.querySelector('[data-loyer]').value);
+      tr.style.background = ((v == null ? null : Math.round(v * 100) / 100) !== (initial[tr.dataset.id] ?? null)) ? '#FFF7E6' : '';
+    });
+  };
+  zone.addEventListener('input', (e) => { if (e.target.matches('[data-loyer]')) maj(); });
+  $('#lp-tout').addEventListener('change', (e) => lignes().forEach((tr) => { tr.querySelector('[data-coche]').checked = e.target.checked; }));
+
+  $('#lp-appliquer').addEventListener('click', () => {
+    const val = num($('#lp-val').value);
+    const pct = $('#lp-mode').value === 'pct';
+    const pas = Number($('#lp-arr').value);
+    const cochees = lignes().filter((tr) => tr.querySelector('[data-coche]').checked);
+    if (!cochees.length) { toast('Cochez les parcelles à augmenter.', true); return; }
+    if (val == null || !Number.isFinite(val) || val === 0) { toast('Indiquez la hausse (ex. 3 pour 3 %).', true); return; }
+    let faites = 0, vides = 0;
+    cochees.forEach((tr) => {
+      const base = initial[tr.dataset.id];
+      if (!(base > 0)) { vides++; return; }
+      let n = pct ? base * (1 + val / 100) : base + val;
+      n = Math.max(0, Math.round(n / pas) * pas);
+      tr.querySelector('[data-loyer]').value = fmt(n); faites++;
+    });
+    $('#lp-info').textContent = `${faites} parcelle${faites > 1 ? 's' : ''} recalculée${faites > 1 ? 's' : ''} depuis le loyer actuel`
+      + (vides ? ` · ${vides} sans loyer actuel, laissée${vides > 1 ? 's' : ''} telle${vides > 1 ? 's' : ''}` : '') + '. Vérifiez puis enregistrez.';
+    maj();
+  });
+
+  $('#lp-annuler').addEventListener('click', () => {
+    lignes().forEach((tr) => { tr.querySelector('[data-loyer]').value = fmt(initial[tr.dataset.id]); });
+    $('#lp-info').textContent = ''; maj();
+  });
+
+  $('#lp-coller').addEventListener('click', async () => {
+    const texte = await askPrompt('Collez la liste, une parcelle par ligne (ex. « 12 : 620 » ou « 6G et 6D : 510 »)', '', { multiligne: true });
+    if (!texte) return;
+    const { lignes: liste, erreurs } = lireListeLoyers(texte);
+    const parNum = {}; lignes().forEach((tr) => { parNum[tr.dataset.num] = tr; });
+    let ok = 0; const inconnues = [];
+    liste.forEach(({ numeros, montant }) => numeros.forEach((n) => {
+      const tr = parNum[cleParcelle(n)];
+      if (!tr) { inconnues.push(n); return; }
+      tr.querySelector('[data-loyer]').value = fmt(montant); ok++;
+    }));
+    maj();
+    const msg = [`${ok} parcelle${ok > 1 ? 's' : ''} remplie${ok > 1 ? 's' : ''}`];
+    if (inconnues.length) msg.push(`introuvable${inconnues.length > 1 ? 's' : ''} : ${inconnues.join(', ')}`);
+    if (erreurs.length) msg.push(`ligne${erreurs.length > 1 ? 's' : ''} non comprise${erreurs.length > 1 ? 's' : ''} : ${erreurs.join(' | ')}`);
+    $('#lp-info').textContent = msg.join(' · ') + '. Vérifiez puis enregistrez.';
+    toast(msg[0], !!(inconnues.length || erreurs.length) && !ok);
+  });
+
+  $('#lp-enreg').addEventListener('click', async () => {
+    const tarifs = modifies();
+    if (!tarifs.length) return;
+    if (tarifs.some((x) => x.loyer_base != null && !(x.loyer_base >= 0))) { toast('Un montant est invalide.', true); return; }
+    if (!await askConfirm(`Enregistrer le nouveau loyer de ${tarifs.length} parcelle${tarifs.length > 1 ? 's' : ''} ?\n\nIl s’appliquera aux prochains brouillons de facture. Les factures déjà émises ne changent pas.`, { titre: 'Loyers des parcelles', ok: 'Enregistrer' })) return;
+    const btn = $('#lp-enreg'); btn.disabled = true;
+    try {
+      const r = await api('/api/emplacements/tarifs', { method: 'PUT', body: { tarifs, motif: $('#lp-info').textContent || null } });
+      toast(`${r.updated} loyer${r.updated > 1 ? 's' : ''} enregistré${r.updated > 1 ? 's' : ''}`);
+      chargerLoyersParcelles();
+      if (typeof chargerTarifCamping === 'function') chargerTarifCamping();
+    } catch (err) { toast(err.message, true); btn.disabled = false; }
+  });
+  maj();
+}
+
 /* --- Taxe de séjour : nuits de présence du mois, par résident --- */
 function chargerNuitsTaxe() {
   const champ = $('#ts-mois');
@@ -6399,6 +6536,14 @@ async function vueParametres() {
       <div id="tarif-foyers" class="muted" style="margin-top:10px">Chargement&hellip;</div>
     </div>
 
+    <div class="card" style="margin-top:16px" id="carte-loyers">
+      <h2>Loyer de chaque parcelle</h2>
+      <p class="muted" style="margin-top:2px">Un loyer saisi ici remplace, pour cette parcelle, le prix de la parcelle du tarif ci-dessus ;
+        forfaits, suppléments du foyer et taxe de séjour s'ajoutent comme d'habitude. Prix TTC par mois. Vide : le tarif du camping s'applique.
+        Les factures déjà émises ne changent pas ; les prochains brouillons prennent le nouveau loyer.</p>
+      <div id="loyers-parcelles" class="muted" style="margin-top:10px">Chargement&hellip;</div>
+    </div>
+
     <div class="card" style="margin-top:16px">
       <h2>Taxe de séjour</h2>
       <form id="f-taxe" class="form-grid" style="margin-top:12px">
@@ -6508,6 +6653,7 @@ async function vueParametres() {
   });
 
   chargerTarifCamping();
+  chargerLoyersParcelles();
   chargerNuitsTaxe();
 
   $('#f-taxe').addEventListener('submit', async (e) => {

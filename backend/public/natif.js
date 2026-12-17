@@ -262,8 +262,10 @@
   window.askConfirm = (message, { titre = 'Confirmation', ok = 'Confirmer', danger = false } = {}) =>
     demander('confirmer', { titre, message: String(message || ''), ok, danger: !!danger })
       .then((v) => v === true);
-  window.askPrompt = (message, valeur = '', { titre = '', ok = 'Valider', placeholder = '' } = {}) =>
-    demander('saisir', { titre, message: String(message || ''), ok, valeur: String(valeur ?? ''), invite: placeholder })
+  // Saisie sur plusieurs lignes (liste collée) : la fenêtre web, l'alerte iOS n'a qu'une ligne.
+  const askPromptWeb = window.askPrompt;
+  window.askPrompt = (message, valeur = '', { titre = '', ok = 'Valider', placeholder = '', multiligne = false } = {}) =>
+    (multiligne && askPromptWeb) ? askPromptWeb(message, valeur, { titre, ok, placeholder, multiligne }) : demander('saisir', { titre, message: String(message || ''), ok, valeur: String(valeur ?? ''), invite: placeholder })
       .then((v) => (typeof v === 'string' ? v : null));
 
   /* ---------- Notifications push ----------
