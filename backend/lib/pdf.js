@@ -123,7 +123,15 @@ function buildContratPdf({ camping = {}, resident = {}, emplacement = {}, contra
         // Les lignes avant ce titre (en-tête du camping recopié) sont déjà dans notre en-tête.
         if (i >= 0 && i < 12) { titre = blocs[i].s; blocs = blocs.slice(i + 1); }
         // « Fait en deux exemplaires… / LE BAILLEUR : LE PRENEUR » : remplacés par les cadres de signature.
-        while (blocs.length && /^(fait\b|le bailleur|le preneur|lu et approuv)/i.test(blocs[blocs.length - 1].s)) blocs.pop();
+        while (blocs.length && /^(fait\b|le bailleur|le preneur|le locataire|l['’]exploitant|lu et approuv)/i.test(blocs[blocs.length - 1].s)) blocs.pop();
+      }
+      // Intitulés des parties tels que le modèle les nomme (« ci-après dénommé
+      // L'EXPLOITANT / LE LOCATAIRE »…) : 1re mention = camping, 2e = signataire.
+      const parties = ['LE BAILLEUR', 'LE PRENEUR'];
+      if (texteComplet) {
+        const re = /d[ée]nomm[ée]+s?(?:\s+ci-apr[èe]s)?\s*[«"“]?\s*((?:L['’]\s?|LE\s+|LA\s+)[A-ZÀ-Ý][A-ZÀ-Ý-]+)/g;
+        const vus = [...String(contrat.clauses || '').matchAll(re)].map((m) => m[1].replace(/\s+/g, ' ').replace('\'', '’').toUpperCase());
+        if (vus.length >= 2 && vus[0] !== vus[1]) { parties[0] = vus[0]; parties[1] = vus[1]; }
       }
       const metaX = 330, metaW = R - metaX;
       doc.roundedRect(metaX, headerY, metaW, 58, 8).fill(MENTHE);
@@ -216,7 +224,7 @@ function buildContratPdf({ camping = {}, resident = {}, emplacement = {}, contra
         if (sousTitre) doc.fillColor(GRIS).font('Helvetica').fontSize(8).text(sousTitre, x + 12, sy + 30, { width: sw - 24 });
       };
       // Bailleur : signature et tampon du camping
-      cadre(L, 'LE BAILLEUR', nomCamping);
+      cadre(L, parties[0], nomCamping);
       if (camping.signature && Buffer.isBuffer(camping.signature)) {
         try {
           const img = doc.openImage(camping.signature);
@@ -226,7 +234,7 @@ function buildContratPdf({ camping = {}, resident = {}, emplacement = {}, contra
       }
       // Preneur
       const xP = L + sw + 14;
-      cadre(xP, 'LE PRENEUR', `${loc || '—'} — « lu et approuvé »`);
+      cadre(xP, parties[1], `${loc || '—'} — « lu et approuvé »`);
       if (signature) {
         doc.fillColor(VERT).font('Helvetica-Bold').fontSize(9).text('Signé électroniquement', xP + 12, sy + 48, { width: sw - 24 });
         doc.fillColor('#2A332E').font('Helvetica').fontSize(8)

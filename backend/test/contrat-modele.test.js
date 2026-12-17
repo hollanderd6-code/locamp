@@ -61,3 +61,10 @@ test('PDF du contrat complet : produit, en-tête recopié et « Fait en… » re
   assert.ok(pdf.length > 1000);
   assert.equal(pdf.slice(0, 4).toString(), '%PDF');
 });
+
+test('cadres de signature : intitulés repris du modèle (exploitant / locataire)', async () => {
+  const { buildContratPdf } = require('../lib/pdf');
+  const clauses = 'CONTRAT DE LOCATION\nLa SAS X.\nCi-après dénommée « L’EXPLOITANT », d’une part,\nEt M. Y\nCi-après dénommé « LE LOCATAIRE », d’autre part,\nARTICLE 1\nTexte.';
+  const pdf = await buildContratPdf({ camping: { nom: 'C' }, resident: { nom: 'Y' }, contrat: { numero: 'C-1', clauses }, texteComplet: true });
+  assert.ok(Buffer.isBuffer(pdf) && pdf.length > 1000);
+});
