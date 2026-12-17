@@ -3015,7 +3015,7 @@ window.formFacturation = async (residentId) => {
 window.editerLignesFacture = async (factureId) => {
   const { facture } = await api('/api/factures/' + factureId);
   const ligne = (l = {}) => `
-    <div class="fl-ligne" data-meta="${esc(JSON.stringify({ date_debut: l.date_debut || null, date_fin: l.date_fin || null, nuits: l.nuits ?? null, origine: l.origine || null, prestation_id: l.prestation_id || null }))}" style="display:flex;gap:6px;margin-bottom:8px;align-items:center;flex-wrap:wrap">
+    <div class="fl-ligne" data-meta="${esc(JSON.stringify({ date_debut: l.date_debut || null, date_fin: l.date_fin || null, nuits: l.nuits ?? null, origine: l.origine || null, prestation_id: l.prestation_id || null, vente: !!l.vente }))}" style="display:flex;gap:6px;margin-bottom:8px;align-items:center;flex-wrap:wrap">
       <input name="designation" placeholder="Désignation" value="${esc(l.designation || '')}" style="flex:1;min-width:160px">
       <input name="quantite" type="number" step="0.01" value="${l.quantite != null ? l.quantite : 1}" style="width:66px" title="Quantité">
       <input name="pu_ttc" type="number" step="0.01" placeholder="PU TTC" value="${l.pu_ttc != null ? l.pu_ttc : ''}" style="width:96px" title="Prix unitaire TTC">

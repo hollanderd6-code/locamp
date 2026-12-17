@@ -205,6 +205,7 @@ const prestaToLigne = (p) => {
     designation: p.designation,
     date_debut: p.date_debut, date_fin: p.date_fin,
     quantite: q, taux_tva: Number(p.taux_tva),
+    ...(p.type === 'vente' ? { vente: true } : {}),
   };
   // Le montant TTC stocké est la source de vérité (déjà calculé sans dérive d'arrondi).
   // On le repasse en PU TTC pour que computeTotals redérive le HT depuis le total,

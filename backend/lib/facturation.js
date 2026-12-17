@@ -91,6 +91,8 @@ function computeTotals(lignes) {
       // Ligne reprise d'une prestation (charge de compteur, vente…) : permet de
       // la retirer du brouillon si le relevé est corrigé ou supprimé.
       ...(l.prestation_id ? { prestation_id: l.prestation_id } : {}),
+      // Vente de marchandise (gaz, épicerie…) : sert à la « nature de l'opération ».
+      ...(l.vente ? { vente: true } : {}),
     };
   });
   ht = Math.round(ht * 100) / 100;
@@ -640,6 +642,7 @@ function lignePrestation(p) {
   const l = {
     designation: p.designation, quantite: q, taux_tva: Number(p.taux_tva || 0),
     date_debut: p.date_debut || null, date_fin: p.date_fin || null, prestation_id: p.id,
+    ...(p.type === 'vente' ? { vente: true } : {}),
   };
   if (Number.isFinite(ttc) && ttc > 0) l.pu_ttc = Math.round((ttc / q) * 10000) / 10000;
   else l.pu_ht = Number(p.pu_ht || 0);

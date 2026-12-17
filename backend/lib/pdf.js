@@ -221,6 +221,13 @@ function buildFacturePdf({ camping = {}, resident = {}, facture = {} }) {
       if (!isProforma) metas.push(['N°', facture.numero || '—']); else metas.push(['Réf.', 'Non comptable']);
       metas.push(['Date', fmtDate(facture.date_emission)]);
       if (facture.periode) metas.push(['Période', periodeLisible(facture.periode)]);
+      // Nature de l'opération (mention de la réforme de la facturation électronique) :
+      // services (loyer, charges, taxe…), biens (ventes) ou les deux.
+      {
+        const ls = facture.lignes || [];
+        const nbVentes = ls.filter((l) => l.vente).length;
+        if (ls.length) metas.push(['Opération', nbVentes === 0 ? 'Prestation de services' : (nbVentes === ls.length ? 'Livraison de biens' : 'Mixte')]);
+      }
       const ech = echeanceStr(facture.date_emission, params.delai_paiement);
       if (ech && !isProforma && !isAvoir) metas.push(['Échéance', ech, OR]);
       const metaX = 345, metaW = R - metaX, metaY = headerY + 40;
