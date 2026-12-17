@@ -160,8 +160,7 @@ function buildFacturePdf({ camping = {}, resident = {}, facture = {} }) {
       const params = (camping.parametres && camping.parametres.facturation) || {};
       const isAvoir = facture.statut === 'avoir';
       const isProforma = !!facture.proforma || facture.nature === 'proforma';
-      const accent = isProforma ? GRIS : SAPIN;
-      const doc = new PDFDocument({ size: 'A4', margin: 0 });
+      const doc = new PDFDocument({ size: 'A4', margin: 0, bufferPages: true });
       const chunks = [];
       doc.on('data', (c) => chunks.push(c));
       doc.on('end', () => resolve(Buffer.concat(chunks)));
@@ -169,65 +168,78 @@ function buildFacturePdf({ camping = {}, resident = {}, facture = {} }) {
 
       const L = 56, R = 539, W = R - L;     // largeur utile 483
 
+      // ===== Palette =====
+      const VERT = SAPIN;            // vert sapin Locamp
+      const MENTHE = '#EAF3EE';      // fonds des cartes
+      const MENTHE2 = '#F5FAF7';     // lignes alternées
+      const OR = '#C98A1B';          // touche chaude : filet, échéance
+      const BLANC_VERT = '#E4F0EA';
+
       // ===== Bandeau de tête =====
-      doc.rect(0, 0, doc.page.width, 4).fill(accent);
+      doc.rect(0, 0, doc.page.width, 6).fill(VERT);
+      doc.rect(0, 6, doc.page.width, 1.5).fill(OR);
 
       // Client professionnel : raison sociale ou SIRET renseignes sur la fiche.
       // Il change ce que la facture doit dire (identite, penalites, indemnite).
       const pro = !!(resident.raison_sociale || resident.siret);
 
-      const headerY = 54;
-      // Logo dans une pastille verte, ou monogramme
-      let sellerX = L;
-      const logoBox = 56;
+      const headerY = 32;
+      // Logo en grand, sans cadre (les logos ont souvent un fond blanc).
+      let logoH = 0;
       if (camping.logo && Buffer.isBuffer(camping.logo)) {
         try {
-          doc.roundedRect(L, headerY, logoBox, logoBox, 12).fill(accent);
-          doc.image(camping.logo, L + 6, headerY + 6, { fit: [logoBox - 12, logoBox - 12] });
-          sellerX = L + logoBox + 16;
-        } catch (_) { sellerX = L; }
-      } else if (camping.nom || camping.raison_sociale) {
-        doc.roundedRect(L, headerY, logoBox, logoBox, 12).fill(accent);
-        doc.fillColor('#FFFFFF').font('Helvetica-Bold').fontSize(28)
+          const img = doc.openImage(camping.logo);
+          const s = Math.min(170 / img.width, 82 / img.height);
+          logoH = img.height * s;
+          doc.image(img, L, headerY, { width: img.width * s, height: logoH });
+        } catch (_) { logoH = 0; }
+      }
+      if (!logoH && (camping.nom || camping.raison_sociale)) {
+        logoH = 52;
+        doc.circle(L + 26, headerY + 26, 26).fill(VERT);
+        doc.fillColor('#FFFFFF').font('Helvetica-Bold').fontSize(24)
           .text(((camping.raison_sociale || camping.nom || 'C')[0] || 'C').toUpperCase(),
-            L, headerY + 15, { width: logoBox, align: 'center' });
-        sellerX = L + logoBox + 16;
+            L, headerY + 14, { width: 52, align: 'center' });
       }
 
-      // Émetteur
-      doc.fillColor(INK).font('Helvetica-Bold').fontSize(14)
-        .text(camping.raison_sociale || camping.nom || 'Camping', sellerX, headerY + 2, { width: 250 });
+      // Émetteur, sous le logo
+      let ey = headerY + (logoH ? logoH + 10 : 0);
+      doc.fillColor(VERT).font('Helvetica-Bold').fontSize(12.5)
+        .text(camping.raison_sociale || camping.nom || 'Camping', L, ey, { width: 260 });
+      ey = doc.y + 3;
       doc.font('Helvetica').fontSize(8.5).fillColor(GRIS);
-      const eLines = [camping.adresse,
+      [camping.adresse,
         [camping.telephone, camping.email].filter(Boolean).join('   ·   '),
         [camping.siret ? 'SIRET ' + camping.siret : null, camping.tva ? 'TVA ' + camping.tva : null].filter(Boolean).join('   ·   ')]
-        .filter(Boolean);
-      let ey = headerY + 22;
-      eLines.forEach((t) => { doc.text(t, sellerX, ey, { width: 250 }); ey += 12; });
+        .filter(Boolean)
+        .forEach((t) => { doc.text(t, L, ey, { width: 260 }); ey = doc.y + 1.5; });
 
-      // Titre à droite
-      doc.fillColor(accent).font('Helvetica-Bold').fontSize(26)
-        .text(isProforma ? 'PROFORMA' : (isAvoir ? 'AVOIR' : 'FACTURE'), 340, headerY - 2, { width: 199, align: 'right' });
-      doc.font('Helvetica').fontSize(9.5).fillColor('#333');
-      let my = headerY + 34;
-      const meta = (label, val) => {
-        doc.fillColor(GRIS).font('Helvetica').text(label, 340, my, { width: 100, align: 'right' });
-        doc.fillColor(INK).font('Helvetica-Bold').text(val, 444, my, { width: 95, align: 'right' });
-        my += 15;
-      };
-      if (!isProforma) meta('N°', facture.numero || '—'); else meta('Réf.', 'Non comptable');
-      meta('Date', fmtDate(facture.date_emission));
-      if (facture.periode) meta('Période', periodeLisible(facture.periode));
+      // Titre et références, à droite
+      doc.fillColor(VERT).font('Helvetica-Bold').fontSize(28)
+        .text(isProforma ? 'PROFORMA' : (isAvoir ? 'AVOIR' : 'FACTURE'), 320, headerY - 2, { width: R - 320, align: 'right', characterSpacing: 1 });
+      const metas = [];
+      if (!isProforma) metas.push(['N°', facture.numero || '—']); else metas.push(['Réf.', 'Non comptable']);
+      metas.push(['Date', fmtDate(facture.date_emission)]);
+      if (facture.periode) metas.push(['Période', periodeLisible(facture.periode)]);
       const ech = echeanceStr(facture.date_emission, params.delai_paiement);
-      if (ech && !isProforma && !isAvoir) meta('Échéance', ech);
+      if (ech && !isProforma && !isAvoir) metas.push(['Échéance', ech, OR]);
+      const metaX = 345, metaW = R - metaX, metaY = headerY + 40;
+      const metaH = 12 + metas.length * 16;
+      doc.roundedRect(metaX, metaY, metaW, metaH, 8).fill(MENTHE);
+      let my = metaY + 8;
+      metas.forEach(([label, val, couleur]) => {
+        doc.fillColor(GRIS).font('Helvetica').fontSize(9).text(label, metaX + 12, my, { width: 70 });
+        doc.fillColor(couleur || INK).font('Helvetica-Bold').fontSize(9.5).text(val, metaX + 70, my - 0.5, { width: metaW - 82, align: 'right' });
+        my += 16;
+      });
 
-      // ===== Bloc client =====
-      const clientY = 150;
+      // ===== Bloc client + montant =====
+      const clientY = Math.max(ey, metaY + metaH) + 22;
       const lignesClient = [];
       if (pro) {
         lignesClient.push({ t: resident.raison_sociale || '—', b: true });
         const contact = `${resident.civilite || ''} ${resident.prenom || ''} ${resident.nom || ''}`.trim();
-        if (contact) lignesClient.push({ t: 'À l\u2019attention de ' + contact });
+        if (contact) lignesClient.push({ t: 'À l’attention de ' + contact });
       } else {
         lignesClient.push({ t: `${resident.civilite || ''} ${resident.prenom || ''} ${resident.nom || ''}`.trim() || '—', b: true });
       }
@@ -239,35 +251,54 @@ function buildFacturePdf({ camping = {}, resident = {}, facture = {} }) {
       if (pro && resident.tva_intra) lignesClient.push({ t: 'TVA ' + resident.tva_intra, petit: true });
       if (!resident.adresse && resident.email) lignesClient.push({ t: resident.email });
       if (resident.compte_comptable) lignesClient.push({ t: 'Compte ' + resident.compte_comptable, petit: true });
-      const hClient = Math.max(86, 30 + lignesClient.length * 12 + (lignesClient[0] ? 4 : 0));
-      doc.roundedRect(L, clientY, 250, hClient, 8).fill(IVOIRE);
-      doc.fillColor(GRIS).font('Helvetica-Bold').fontSize(8).text(isAvoir ? 'AVOIR ÉMIS À' : 'FACTURÉ À', L + 16, clientY + 12, { characterSpacing: 0.6 });
+      const hClient = Math.max(88, 32 + lignesClient.length * 12 + 5);
+      const clientW = 290;
+      doc.roundedRect(L, clientY, clientW, hClient, 8).fill(MENTHE);
+      doc.rect(L, clientY + 10, 3.5, hClient - 20).fill(VERT);
+      doc.fillColor(VERT).font('Helvetica-Bold').fontSize(8).text(isAvoir ? 'AVOIR ÉMIS À' : 'FACTURÉ À', L + 16, clientY + 12, { characterSpacing: 0.8 });
       let cy = clientY + 26;
       lignesClient.forEach((l, i) => {
-        if (i === 0) { doc.fillColor(INK).font('Helvetica-Bold').fontSize(12).text(l.t, L + 16, cy, { width: 224 }); cy += 17; return; }
-        doc.fillColor(l.petit ? GRIS : '#333').font('Helvetica').fontSize(l.petit ? 8 : 9).text(l.t, L + 16, cy, { width: 224 }); cy += 12;
+        if (i === 0) { doc.fillColor(INK).font('Helvetica-Bold').fontSize(12).text(l.t, L + 16, cy, { width: clientW - 28 }); cy += 17; return; }
+        doc.fillColor(l.petit ? GRIS : '#333').font('Helvetica').fontSize(l.petit ? 8 : 9).text(l.t, L + 16, cy, { width: clientW - 28 }); cy += 12;
       });
 
+      // Carte montant (à droite du client)
+      const amX = L + clientW + 14, amW = R - amX;
+      doc.roundedRect(amX, clientY, amW, hClient, 8).fill(VERT);
+      doc.fillColor(BLANC_VERT).font('Helvetica-Bold').fontSize(8)
+        .text(isProforma ? 'MONTANT ESTIMÉ TTC' : (isAvoir ? 'MONTANT DE L’AVOIR' : 'MONTANT À RÉGLER'), amX + 16, clientY + 14, { width: amW - 32, characterSpacing: 0.8 });
+      doc.fillColor('#FFFFFF').font('Helvetica-Bold').fontSize(22)
+        .text(fmtEur(facture.total_ttc), amX + 16, clientY + 32, { width: amW - 32 });
+      const sousMontant = ech && !isProforma && !isAvoir ? 'avant le ' + ech
+        : (facture.periode ? periodeLisible(facture.periode) : '');
+      if (sousMontant) {
+        doc.fillColor(BLANC_VERT).font('Helvetica').fontSize(9).text(sousMontant, amX + 16, clientY + hClient - 24, { width: amW - 32 });
+      }
+
       // ===== Tableau =====
-      let y = clientY + Math.max(108, hClient + 22);
-      const C = { des: L, du: 214, au: 258, nu: 302, qte: 330, puht: 360, totht: 410, tva: 458, ttc: 488 };
+      let y = clientY + hClient + 26;
       const hasDates = (facture.lignes || []).some((l) => l.date_debut || l.date_fin || l.nuits != null);
+      const C = { des: L, du: 222, au: 264, nu: 304, qte: 332, puht: 356, totht: 408, tva: 460, ttc: 488 };
+      const desW = (hasDates ? C.du : C.qte - 20) - L - 18;
+      // « Loyer — janvier 2027 » : le mois est déjà en tête, on l'ôte pour aérer.
+      const suffixe = facture.periode ? ' — ' + periodeLisible(facture.periode) : null;
 
       const drawHeader = () => {
-        doc.roundedRect(L, y, W, 22, 4).fill(accent);
-        doc.fillColor('#EAF3F0').font('Helvetica-Bold').fontSize(7.5);
-        doc.text('DÉSIGNATION', C.des + 8, y + 7, { width: 150 });
+        doc.roundedRect(L, y, W, 24, 6).fill(VERT);
+        doc.fillColor('#FFFFFF').font('Helvetica-Bold').fontSize(7.5);
+        const ty0 = y + 8.5;
+        doc.text('DÉSIGNATION', C.des + 10, ty0, { width: desW, characterSpacing: 0.5 });
         if (hasDates) {
-          doc.text('DU', C.du, y + 7, { width: 42 });
-          doc.text('AU', C.au, y + 7, { width: 42 });
-          doc.text('NUITS', C.nu, y + 7, { width: 26, align: 'right' });
+          doc.text('DU', C.du, ty0, { width: 40 });
+          doc.text('AU', C.au, ty0, { width: 40 });
+          doc.text('NUITS', C.nu, ty0, { width: 26, align: 'right' });
         }
-        doc.text('QTÉ', C.qte, y + 7, { width: 26, align: 'right' });
-        doc.text('PU HT', C.puht, y + 7, { width: 46, align: 'right' });
-        doc.text('TOTAL HT', C.totht, y + 7, { width: 44, align: 'right' });
-        doc.text('TVA', C.tva, y + 7, { width: 26, align: 'right' });
-        doc.text('TTC', C.ttc, y + 7, { width: 43, align: 'right' });
-        y += 26;
+        doc.text('QTÉ', C.qte, ty0, { width: 22, align: 'right' });
+        doc.text('PU HT', C.puht, ty0, { width: 50, align: 'right' });
+        doc.text('TOTAL HT', C.totht, ty0, { width: 50, align: 'right' });
+        doc.text('TVA', C.tva, ty0, { width: 26, align: 'right' });
+        doc.text('TTC', C.ttc, ty0, { width: R - 8 - C.ttc, align: 'right' });
+        y += 30;
       };
       drawHeader();
 
@@ -283,68 +314,74 @@ function buildFacturePdf({ camping = {}, resident = {}, facture = {} }) {
         recap[taux].base += ht; recap[taux].tva += tvaM;
 
         const dg = parseDesignation(l.designation);
-        const hTitre = doc.heightOfString(dg.titre, { width: 150, fontSize: 9 });
+        if (suffixe && dg.titre.endsWith(suffixe) && dg.titre.length > suffixe.length) dg.titre = dg.titre.slice(0, -suffixe.length);
+        doc.font('Helvetica-Bold').fontSize(9);
+        const hTitre = doc.heightOfString(dg.titre, { width: desW });
         const hSous = dg.sous ? 11 : 0;
-        const rowH = Math.max(hTitre + hSous, 12) + 9;
-        if (y + rowH > 700) { doc.addPage(); doc.rect(0, 0, doc.page.width, 4).fill(accent); y = 56; drawHeader(); }
-        if (i % 2 === 1) { doc.rect(L, y - 4, W, rowH).fill('#F8FAF8'); }
+        const rowH = Math.max(hTitre + hSous, 11) + 12;
+        if (y + rowH > 690) { doc.addPage(); doc.rect(0, 0, doc.page.width, 6).fill(VERT); doc.rect(0, 6, doc.page.width, 1.5).fill(OR); y = 40; drawHeader(); }
+        if (i % 2 === 1) doc.roundedRect(L, y - 6, W, rowH, 4).fill(MENTHE2);
         doc.fillColor(INK).font('Helvetica-Bold').fontSize(9);
-        doc.text(dg.titre, C.des + 8, y, { width: 150 });
-        if (dg.sous) doc.fillColor(GRIS).font('Helvetica').fontSize(7.5).text(dg.sous, C.des + 8, y + hTitre + 1, { width: 150 });
-        doc.font('Helvetica').fontSize(9).fillColor('#444');
+        doc.text(dg.titre, C.des + 10, y, { width: desW });
+        if (dg.sous) doc.fillColor(GRIS).font('Helvetica').fontSize(7.5).text(dg.sous, C.des + 10, y + hTitre + 1, { width: desW });
+        doc.font('Helvetica').fontSize(8.5).fillColor('#4A544E');
         if (hasDates) {
-          doc.text(fmtDateShort(l.date_debut), C.du, y, { width: 42 });
-          doc.text(fmtDateShort(l.date_fin), C.au, y, { width: 42 });
-          doc.text(l.nuits != null ? String(l.nuits) : '', C.nu, y, { width: 26, align: 'right' });
+          doc.text(fmtDateShort(l.date_debut), C.du, y + 0.5, { width: 40 });
+          doc.text(fmtDateShort(l.date_fin), C.au, y + 0.5, { width: 40 });
+          doc.text(l.nuits != null ? String(l.nuits) : '', C.nu, y + 0.5, { width: 26, align: 'right' });
         }
-        doc.text(String(q), C.qte, y, { width: 26, align: 'right' });
-        doc.text(fmtEur(pu), C.puht, y, { width: 46, align: 'right' });
-        doc.fillColor(INK).text(fmtEur(ht), C.totht, y, { width: 44, align: 'right' });
-        doc.fillColor('#444').text(`${taux} %`, C.tva, y, { width: 26, align: 'right' });
-        doc.font('Helvetica-Bold').fillColor(INK).text(fmtEur(ttc), C.ttc, y, { width: 43, align: 'right' });
+        doc.fontSize(9);
+        doc.text(String(q), C.qte, y, { width: 22, align: 'right' });
+        doc.text(fmtEur(pu), C.puht, y, { width: 50, align: 'right' });
+        doc.fillColor(INK).text(fmtEur(ht), C.totht, y, { width: 50, align: 'right' });
+        doc.fillColor('#4A544E').text(`${taux} %`, C.tva, y, { width: 26, align: 'right' });
+        doc.font('Helvetica-Bold').fillColor(VERT).text(fmtEur(ttc), C.ttc, y, { width: R - 8 - C.ttc, align: 'right' });
         y += rowH;
-        doc.moveTo(L, y - 3).lineTo(R, y - 3).lineWidth(0.5).strokeColor('#EDF0EC').stroke();
       });
+      doc.moveTo(L, y - 4).lineTo(R, y - 4).lineWidth(1).strokeColor(VERT).stroke();
 
-      y += 16;
+      y += 14;
       const blockY = y;
 
       // Récap TVA (gauche)
       const tauxList = Object.keys(recap).map(Number).sort((a, b) => a - b);
       if (tauxList.length) {
-        const boxH = 22 + tauxList.length * 13;
-        doc.roundedRect(L, blockY, 230, boxH, 8).fill(IVOIRE);
-        doc.fillColor(GRIS).font('Helvetica-Bold').fontSize(7.5);
-        doc.text('TAUX', L + 12, blockY + 10, { width: 44 });
-        doc.text('BASE HT', L + 60, blockY + 10, { width: 74, align: 'right' });
-        doc.text('MONTANT TVA', L + 138, blockY + 10, { width: 80, align: 'right' });
-        let ry = blockY + 24;
+        const boxH = 26 + tauxList.length * 14;
+        doc.roundedRect(L, blockY, 240, boxH, 8).fill(MENTHE);
+        doc.fillColor(VERT).font('Helvetica-Bold').fontSize(7.5);
+        doc.text('TAUX TVA', L + 14, blockY + 11, { width: 50 });
+        doc.text('BASE HT', L + 64, blockY + 11, { width: 74, align: 'right' });
+        doc.text('MONTANT TVA', L + 142, blockY + 11, { width: 84, align: 'right' });
+        let ry = blockY + 26;
         doc.font('Helvetica').fontSize(8.5).fillColor(INK);
         tauxList.forEach((t) => {
-          doc.text(`${t} %`, L + 12, ry, { width: 44 });
-          doc.text(fmtEur(recap[t].base), L + 60, ry, { width: 74, align: 'right' });
-          doc.text(fmtEur(recap[t].tva), L + 138, ry, { width: 80, align: 'right' });
-          ry += 13;
+          doc.text(`${t} %`, L + 14, ry, { width: 50 });
+          doc.text(fmtEur(recap[t].base), L + 64, ry, { width: 74, align: 'right' });
+          doc.text(fmtEur(recap[t].tva), L + 142, ry, { width: 84, align: 'right' });
+          ry += 14;
         });
       }
 
       // Totaux (droite)
-      let ty = blockY + 2;
+      const totX = 330;
+      let ty = blockY + 3;
       const totRow = (label, val) => {
-        doc.font('Helvetica').fontSize(9.5).fillColor(GRIS).text(label, 330, ty, { width: 110, align: 'right' });
-        doc.font('Helvetica-Bold').fillColor(INK).text(fmtEur(val), 444, ty, { width: 95, align: 'right' });
-        ty += 16;
+        doc.font('Helvetica').fontSize(9.5).fillColor(GRIS).text(label, totX, ty, { width: 110, align: 'right' });
+        doc.font('Helvetica-Bold').fillColor(INK).text(fmtEur(val), 444, ty, { width: R - 12 - 444, align: 'right' });
+        ty += 17;
       };
       totRow('Total HT', facture.total_ht);
       totRow('TVA', facture.total_tva);
-      ty += 4;
-      doc.roundedRect(330, ty, 209, 34, 8).fill(accent);
-      doc.fillColor('#EAF3F0').font('Helvetica-Bold').fontSize(9)
-        .text(isAvoir ? 'TOTAL AVOIR TTC' : 'TOTAL TTC', 344, ty + 12, { width: 90 });
+      ty += 3;
+      doc.roundedRect(totX, ty, R - totX, 36, 8).fill(VERT);
+      doc.rect(totX + 10, ty + 9, 3, 18).fill(OR);
+      doc.fillColor(BLANC_VERT).font('Helvetica-Bold').fontSize(9)
+        .text(isAvoir ? 'TOTAL AVOIR TTC' : 'TOTAL TTC', totX + 22, ty + 13.5, { width: 100, characterSpacing: 0.6 });
       doc.fillColor('#fff').font('Helvetica-Bold').fontSize(15)
-        .text(fmtEur(facture.total_ttc), 424, ty + 9, { width: 103, align: 'right' });
+        .text(fmtEur(facture.total_ttc), totX + 100, ty + 10.5, { width: R - totX - 112, align: 'right' });
 
-      y = Math.max(ty + 34, blockY + (tauxList.length ? 30 + tauxList.length * 13 : 0)) + 28;
+      y = Math.max(ty + 36, blockY + (tauxList.length ? 26 + tauxList.length * 14 : 0)) + 26;
+      const accent = VERT;
 
       // ===== Mention de paiement / acquit =====
       const pay = facture.paiement;
@@ -394,8 +431,8 @@ function buildFacturePdf({ camping = {}, resident = {}, facture = {} }) {
       if (hasRib) {
         const ribY = doc.y + 12;
         const ribH = 42 + (rib.titulaire ? 13 : 0) + (rib.iban ? 13 : 0) + (rib.bic ? 13 : 0);
-        doc.roundedRect(L, ribY, W, ribH, 8).fill(IVOIRE);
-        doc.fillColor(GRIS).font('Helvetica-Bold').fontSize(8)
+        doc.roundedRect(L, ribY, W, ribH, 8).fill(MENTHE);
+        doc.fillColor(VERT).font('Helvetica-Bold').fontSize(8)
           .text('COORDONNÉES BANCAIRES', L + 16, ribY + 10, { characterSpacing: 0.6 });
         let by = ribY + 24;
         doc.fontSize(9);
@@ -412,14 +449,19 @@ function buildFacturePdf({ camping = {}, resident = {}, facture = {} }) {
       }
 
       // ===== Pied de page =====
-      const footY = 792;
-      doc.moveTo(L, footY).lineTo(R, footY).lineWidth(0.5).strokeColor(HAIR).stroke();
       const foot = [camping.raison_sociale || camping.nom, camping.adresse,
-        camping.siret ? 'SIRET ' + camping.siret : null, camping.tva ? 'TVA ' + camping.tva : null].filter(Boolean).join('  —  ');
+        camping.siret ? 'SIRET ' + camping.siret : null, camping.tva ? 'TVA ' + camping.tva : null].filter(Boolean).join('  ·  ');
       // forme juridique, capital, RCS : obligatoires pour une societe (art. R123-237 du code de commerce)
       const societe = String(params.mentions_societe || '').trim();
-      if (foot) doc.fillColor('#8A948E').font('Helvetica').fontSize(7).text(foot, L, footY + 6, { width: W, align: 'center' });
-      if (societe) doc.fillColor('#8A948E').font('Helvetica').fontSize(7).text(societe, L, footY + 16, { width: W, align: 'center' });
+      const piedPage = () => {
+        const fy = doc.page.height - 38;
+        doc.rect(0, fy, doc.page.width, 38).fill(VERT);
+        doc.rect(0, fy, doc.page.width, 1.5).fill(OR);
+        if (foot) doc.fillColor('#FFFFFF').font('Helvetica').fontSize(7.5).text(foot, L, fy + (societe ? 10 : 15), { width: W, align: 'center', lineBreak: false });
+        if (societe) doc.fillColor(BLANC_VERT).font('Helvetica').fontSize(7).text(societe, L, fy + 21, { width: W, align: 'center', lineBreak: false });
+      };
+      const range = doc.bufferedPageRange();
+      for (let p = range.start; p < range.start + range.count; p++) { doc.switchToPage(p); piedPage(); }
 
       doc.end();
     } catch (err) {
