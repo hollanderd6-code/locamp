@@ -48,95 +48,212 @@ function mergeClauses(tpl, ctx) {
   return tpl.replace(/\{\{(\w+)\}\}/g, (_, k) => (ctx[k] != null ? String(ctx[k]) : ''));
 }
 
+// Découpe le texte d'un modèle en blocs : titres (lignes en majuscules),
+// articles numérotés, puces et paragraphes. Les retours à la ligne venus d'un
+// PDF importé (phrase coupée en deux lignes) sont recollés.
+function blocsContrat(texte) {
+  const blocs = [];
+  let cur = null;
+  for (const brut of String(texte || '').replace(/\r/g, '').split('\n')) {
+    const l = brut.trim();
+    if (!l) { cur = null; continue; }
+    const lettres = l.replace(/[^A-Za-zÀ-ÿ]/g, '');
+    const titre = l.length <= 80 && lettres.length >= 3 && lettres === lettres.toUpperCase() && !/^\d/.test(l);
+    const puce = /^[-•–]\s+/.test(l);
+    const num = /^(\d{1,2})[.)]\s+/.exec(l);
+    if (titre) { blocs.push({ t: 'titre', s: l.replace(/\s*:$/, '') }); cur = null; continue; }
+    if (puce) { cur = { t: 'puce', s: l.replace(/^[-•–]\s+/, '') }; blocs.push(cur); continue; }
+    if (num) { cur = { t: 'num', n: num[1], s: l.slice(num[0].length) }; blocs.push(cur); continue; }
+    // Suite de phrase : commence en minuscule, ou la ligne précédente finit sur un mot
+    // qui appelle une suite (« à », « de », « Saint »…) ou sur un chiffre sans ponctuation.
+    const motDeLiaison = /(\s|^)(à|a|de|du|des|d’|d'|la|le|les|l’|l'|un|une|et|ou|au|aux|en|par|pour|sur|sous|avec|dans|Saint|Sainte|St)$/i;
+    const suite = cur && (/^[a-zà-ÿ(«"]/.test(l) || motDeLiaison.test(cur.s) || (/^\d/.test(l) && !/[.:;!?]$/.test(cur.s)));
+    if (suite) { cur.s += ' ' + l; continue; }
+    cur = { t: 'p', s: l }; blocs.push(cur);
+  }
+  return blocs;
+}
+
 // Construit le PDF du contrat. Si `signature` est fourni, ajoute le pavé
-// de signature électronique et l'empreinte. Renvoie un Buffer.
-function buildContratPdf({ camping = {}, resident = {}, emplacement = {}, contrat = {}, signature = null }) {
+// de signature électronique et l'empreinte. `texteComplet` : le modèle est le
+// contrat entier (importé), sinon ses clauses complètent le contrat standard.
+// `camping.logo` et `camping.signature` (Buffers) : logo et signature/tampon.
+function buildContratPdf({ camping = {}, resident = {}, emplacement = {}, contrat = {}, signature = null, texteComplet = false }) {
   return new Promise((resolve, reject) => {
     try {
-      const doc = new PDFDocument({ size: 'A4', margin: 56 });
+      const VERT = SAPIN, MENTHE = '#EAF3EE', OR = '#C98A1B', BLANC_VERT = '#E4F0EA';
+      const L = 56, R = 539, W = R - L;
+      const doc = new PDFDocument({ size: 'A4', margins: { top: 62, bottom: 64, left: L, right: 595.28 - R }, bufferPages: true });
       const chunks = [];
       doc.on('data', (c) => chunks.push(c));
       doc.on('end', () => resolve(Buffer.concat(chunks)));
       doc.on('error', reject);
+      const nomCamping = camping.raison_sociale || camping.nom || 'Camping';
+      doc.info.Title = `Contrat ${contrat.numero || ''}`.trim();
+      doc.info.Author = nomCamping;
 
-      // --- En-tête ---
-      doc.fillColor(INK).font('Helvetica-Bold').fontSize(13)
-        .text(camping.raison_sociale || camping.nom || 'Camping', { continued: false });
-      doc.font('Helvetica').fontSize(9).fillColor('#555');
-      if (camping.adresse) doc.text(camping.adresse);
-      const legal = [camping.siret ? `SIRET ${camping.siret}` : null, camping.tva ? `TVA ${camping.tva}` : null]
-        .filter(Boolean).join('  ·  ');
-      if (legal) doc.text(legal);
-      doc.moveUp(camping.adresse || legal ? 2.4 : 1);
-      doc.font('Helvetica-Bold').fontSize(10).fillColor(GREEN)
-        .text(`Contrat n° ${contrat.numero || '—'}`, { align: 'right' });
+      const bandeau = () => { doc.rect(0, 0, doc.page.width, 6).fill(VERT); doc.rect(0, 6, doc.page.width, 1.5).fill(OR); };
+      doc.on('pageAdded', () => { bandeau(); doc.fillColor(INK); });
+      bandeau();
 
-      doc.moveDown(1.5);
-      doc.fillColor(GREEN).font('Helvetica-Bold').fontSize(16)
-        .text("CONTRAT DE LOCATION D'EMPLACEMENT", { align: 'center' });
-      doc.fillColor('#666').font('Helvetica').fontSize(9)
-        .text('Camping résidentiel — location longue durée', { align: 'center' });
-      doc.moveDown(1.2);
+      // ===== En-tête (page 1) =====
+      const headerY = 32;
+      let logoH = 0;
+      if (camping.logo && Buffer.isBuffer(camping.logo)) {
+        try {
+          const img = doc.openImage(camping.logo);
+          const s = Math.min(150 / img.width, 70 / img.height);
+          logoH = img.height * s;
+          doc.image(img, L, headerY, { width: img.width * s, height: logoH });
+        } catch (_) { logoH = 0; }
+      }
+      let ey = headerY + (logoH ? logoH + 8 : 0);
+      doc.fillColor(VERT).font('Helvetica-Bold').fontSize(11.5).text(nomCamping, L, ey, { width: 270 });
+      ey = doc.y + 2;
+      doc.font('Helvetica').fontSize(8.5).fillColor(GRIS);
+      [camping.adresse, [camping.telephone, camping.email].filter(Boolean).join('   ·   '),
+        camping.siret ? 'SIRET ' + camping.siret : null].filter(Boolean)
+        .forEach((t) => { doc.text(t, L, ey, { width: 270 }); ey = doc.y + 1; });
 
+      // Titre : la première ligne « CONTRAT … » du modèle, sinon un titre standard.
+      let blocs = texteComplet ? blocsContrat(contrat.clauses) : [];
+      let titre = 'CONTRAT DE LOCATION D’EMPLACEMENT';
+      if (texteComplet) {
+        const i = blocs.findIndex((b) => b.t === 'titre' && /CONTRAT/.test(b.s));
+        // Les lignes avant ce titre (en-tête du camping recopié) sont déjà dans notre en-tête.
+        if (i >= 0 && i < 12) { titre = blocs[i].s; blocs = blocs.slice(i + 1); }
+        // « Fait en deux exemplaires… / LE BAILLEUR : LE PRENEUR » : remplacés par les cadres de signature.
+        while (blocs.length && /^(fait\b|le bailleur|le preneur|lu et approuv)/i.test(blocs[blocs.length - 1].s)) blocs.pop();
+      }
+      const metaX = 330, metaW = R - metaX;
+      doc.roundedRect(metaX, headerY, metaW, 58, 8).fill(MENTHE);
+      doc.fillColor(VERT).font('Helvetica-Bold').fontSize(8).text('CONTRAT N°', metaX + 14, headerY + 11, { characterSpacing: 0.8 });
+      doc.fillColor(INK).font('Helvetica-Bold').fontSize(13).text(contrat.numero || '—', metaX + 14, headerY + 23, { width: metaW - 28 });
+      const periode = contrat.date_debut ? `Du ${fmtDate(contrat.date_debut)}${contrat.date_fin ? ' au ' + fmtDate(contrat.date_fin) : ''}` : '';
+      if (periode) doc.fillColor(GRIS).font('Helvetica').fontSize(8.5).text(periode, metaX + 14, headerY + 41, { width: metaW - 28 });
+
+      let y = Math.max(ey, headerY + 58) + 22;
+      doc.roundedRect(L, y, W, 40, 8).fill(VERT);
+      doc.fillColor('#FFFFFF').font('Helvetica-Bold').fontSize(13)
+        .text(titre, L + 16, y + 13.5, { width: W - 32, align: 'center', characterSpacing: 0.6, lineBreak: false, ellipsis: true });
+      doc.y = y + 58;
+      doc.x = L;
+
+      // ===== Corps =====
+      const corps = { width: W, align: 'justify', lineGap: 2.2 };
+      const assezDePlace = (h) => { if (doc.y + h > doc.page.height - doc.page.margins.bottom) doc.addPage(); };
       const section = (t) => {
-        doc.moveDown(0.6);
-        doc.fillColor(GREEN).font('Helvetica-Bold').fontSize(11).text(t);
-        doc.fillColor('#222').font('Helvetica').fontSize(10);
+        doc.moveDown(0.5);
+        assezDePlace(50);
+        const sy = doc.y;
+        doc.rect(L, sy + 1, 3, 13).fill(VERT);
+        doc.fillColor(VERT).font('Helvetica-Bold').fontSize(10.5).text(t, L + 11, sy + 2, { width: W - 11, characterSpacing: 0.4 });
+        doc.moveDown(0.45);
+        doc.x = L;
       };
-      const line = (t) => doc.fillColor('#222').font('Helvetica').fontSize(10).text(t, { align: 'justify' });
+      const para = (t) => { doc.fillColor('#2A332E').font('Helvetica').fontSize(9.5).text(t, L, doc.y, corps); doc.moveDown(0.35); };
+      const numero = (n, t) => {
+        assezDePlace(24);
+        const ny = doc.y;
+        doc.circle(L + 7, ny + 5.5, 7).fill(MENTHE);
+        doc.fillColor(VERT).font('Helvetica-Bold').fontSize(7.5).text(n, L, ny + 2.3, { width: 14, align: 'center' });
+        doc.fillColor('#2A332E').font('Helvetica').fontSize(9.5).text(t, L + 20, ny, { ...corps, width: W - 20 });
+        doc.moveDown(0.35); doc.x = L;
+      };
+      const puce = (t) => {
+        const py = doc.y;
+        doc.circle(L + 12, py + 5, 1.8).fill(VERT);
+        doc.fillColor('#2A332E').font('Helvetica').fontSize(9.5).text(t, L + 20, py, { ...corps, width: W - 20 });
+        doc.moveDown(0.15); doc.x = L;
+      };
 
-      // --- Parties ---
-      section('Entre les soussignés');
-      line(`Le bailleur : ${camping.raison_sociale || camping.nom || '—'}${camping.adresse ? ', ' + camping.adresse : ''}${camping.siret ? ', SIRET ' + camping.siret : ''}.`);
-      doc.moveDown(0.3);
       const loc = `${resident.civilite || ''} ${resident.prenom || ''} ${resident.nom || ''}`.trim();
-      const nele = resident.date_naissance ? ` né(e) le ${fmtDate(resident.date_naissance)}` : '';
-      line(`Le locataire : ${loc || '—'}${nele}${resident.adresse ? ', demeurant ' + resident.adresse : ''}${resident.email ? ', ' + resident.email : ''}${resident.telephone ? ', ' + resident.telephone : ''}.`);
-
-      // --- Article 1 : objet ---
-      section('Article 1 — Objet');
-      line(`Le bailleur donne en location l'emplacement n° ${emplacement.numero || '—'}${emplacement.secteur ? ' (' + emplacement.secteur + ')' : ''}${emplacement.type ? ', de type ' + emplacement.type : ''}, au sein du camping résidentiel.`);
-
-      // --- Article 2 : durée ---
-      section('Article 2 — Durée');
-      if (contrat.date_fin) {
-        line(`Le présent contrat est conclu du ${fmtDate(contrat.date_debut)} au ${fmtDate(contrat.date_fin)}.`);
+      if (texteComplet) {
+        for (const b of blocs) {
+          if (b.t === 'titre') section(b.s);
+          else if (b.t === 'num') numero(b.n, b.s);
+          else if (b.t === 'puce') puce(b.s);
+          else para(b.s);
+        }
       } else {
-        line(`Le présent contrat prend effet le ${fmtDate(contrat.date_debut)} pour une durée indéterminée, chaque partie pouvant y mettre fin dans les conditions prévues.`);
+        section('ENTRE LES SOUSSIGNÉS');
+        para(`Le bailleur : ${nomCamping}${camping.adresse ? ', ' + camping.adresse : ''}${camping.siret ? ', SIRET ' + camping.siret : ''}.`);
+        const nele = resident.date_naissance ? ` né(e) le ${fmtDate(resident.date_naissance)}` : '';
+        para(`Le locataire : ${loc || '—'}${nele}${resident.adresse ? ', demeurant ' + resident.adresse : ''}${resident.email ? ', ' + resident.email : ''}${resident.telephone ? ', ' + resident.telephone : ''}.`);
+        section('ARTICLE 1 — OBJET');
+        para(`Le bailleur donne en location l'emplacement n° ${emplacement.numero || '—'}${emplacement.secteur ? ' (' + emplacement.secteur + ')' : ''}${emplacement.type ? ', de type ' + emplacement.type : ''}, au sein du camping résidentiel.`);
+        section('ARTICLE 2 — DURÉE');
+        para(contrat.date_fin
+          ? `Le présent contrat est conclu du ${fmtDate(contrat.date_debut)} au ${fmtDate(contrat.date_fin)}.`
+          : `Le présent contrat prend effet le ${fmtDate(contrat.date_debut)} pour une durée indéterminée, chaque partie pouvant y mettre fin dans les conditions prévues.`);
+        section('ARTICLE 3 — LOYER ET CHARGES');
+        para(`Le loyer mensuel est fixé à ${fmtEur(contrat.montant_mensuel)}, payable mensuellement. Les charges et consommations sont refacturées selon les modalités en vigueur.`);
+        section('ARTICLE 4 — RÈGLEMENT INTÉRIEUR');
+        para(`Le locataire déclare avoir pris connaissance et accepter le règlement intérieur du camping${contrat.reglement_interieur_ver ? ' (version ' + contrat.reglement_interieur_ver + ')' : ''}, qui fait partie intégrante du présent contrat.`);
+        if (contrat.clauses && contrat.clauses.trim()) {
+          section('ARTICLE 5 — CLAUSES PARTICULIÈRES');
+          for (const b of blocsContrat(contrat.clauses)) {
+            if (b.t === 'titre') section(b.s);
+            else if (b.t === 'num') numero(b.n, b.s);
+            else if (b.t === 'puce') puce(b.s);
+            else para(b.s);
+          }
+        }
       }
 
-      // --- Article 3 : loyer ---
-      section('Article 3 — Loyer et charges');
-      line(`Le loyer mensuel est fixé à ${fmtEur(contrat.montant_mensuel)}, payable mensuellement. Les charges et consommations sont refacturées selon les modalités en vigueur.`);
-
-      // --- Article 4 : règlement intérieur ---
-      section('Article 4 — Règlement intérieur');
-      line(`Le locataire déclare avoir pris connaissance et accepter le règlement intérieur du camping${contrat.reglement_interieur_ver ? ' (version ' + contrat.reglement_interieur_ver + ')' : ''}, qui fait partie intégrante du présent contrat.`);
-
-      // --- Clauses particulières ---
-      if (contrat.clauses && contrat.clauses.trim()) {
-        section('Article 5 — Clauses particulières');
-        line(contrat.clauses.trim());
+      // ===== Signatures =====
+      doc.moveDown(0.8);
+      assezDePlace(160);
+      doc.fillColor('#2A332E').font('Helvetica').fontSize(9.5)
+        .text(`Fait en deux exemplaires, le ${fmtDate(signature ? String(signature.horodatage || '').slice(0, 10) || new Date().toISOString() : new Date().toISOString())}.`, L, doc.y, { width: W });
+      doc.moveDown(0.6);
+      const sy = doc.y, sw = (W - 14) / 2, sh = 128;
+      const cadre = (x, titreCadre, sousTitre) => {
+        doc.roundedRect(x, sy, sw, sh, 8).lineWidth(1).strokeColor('#CFE0D6').stroke();
+        doc.roundedRect(x, sy, sw, 24, 8).fill(MENTHE);
+        doc.rect(x, sy + 16, sw, 8).fill(MENTHE);
+        doc.fillColor(VERT).font('Helvetica-Bold').fontSize(8.5).text(titreCadre, x + 12, sy + 8, { width: sw - 24, characterSpacing: 0.8 });
+        if (sousTitre) doc.fillColor(GRIS).font('Helvetica').fontSize(8).text(sousTitre, x + 12, sy + 30, { width: sw - 24 });
+      };
+      // Bailleur : signature et tampon du camping
+      cadre(L, 'LE BAILLEUR', nomCamping);
+      if (camping.signature && Buffer.isBuffer(camping.signature)) {
+        try {
+          const img = doc.openImage(camping.signature);
+          const s = Math.min((sw - 24) / img.width, (sh - 52) / img.height);
+          doc.image(img, L + (sw - img.width * s) / 2, sy + 44, { width: img.width * s, height: img.height * s });
+        } catch (_) { /* image illisible : cadre vide, à signer à la main */ }
       }
-
-      // --- Signature ---
-      doc.moveDown(1.2);
+      // Preneur
+      const xP = L + sw + 14;
+      cadre(xP, 'LE PRENEUR', `${loc || '—'} — « lu et approuvé »`);
       if (signature) {
-        const boxY = doc.y;
-        doc.roundedRect(56, boxY, doc.page.width - 112, 96, 6).fillOpacity(0.06).fill(GREEN).fillOpacity(1);
-        doc.fillColor(GREEN).font('Helvetica-Bold').fontSize(11).text('Signature électronique', 66, boxY + 10);
-        doc.fillColor('#222').font('Helvetica').fontSize(9);
-        doc.text(`Signé par : ${signature.signataire_nom || loc}`, 66, boxY + 28);
-        doc.text(`Date et heure : ${signature.horodatage}`, 66);
-        doc.text(`Consentement explicite recueilli : oui${signature.ip ? '   ·   IP : ' + signature.ip : ''}`, 66);
-        doc.fillColor('#666').fontSize(7.5)
-          .text(`Empreinte du document (SHA-256) : ${signature.hash_document || '—'}`, 66, boxY + 72, { width: doc.page.width - 132 });
-      } else {
-        doc.fillColor('#222').font('Helvetica').fontSize(10)
-          .text(`Fait le ${fmtDate(new Date().toISOString())}.`);
-        doc.moveDown(2);
-        doc.text('Le bailleur', 66, doc.y, { continued: true });
-        doc.text('Le locataire', { align: 'right' });
+        doc.fillColor(VERT).font('Helvetica-Bold').fontSize(9).text('Signé électroniquement', xP + 12, sy + 48, { width: sw - 24 });
+        doc.fillColor('#2A332E').font('Helvetica').fontSize(8)
+          .text(`Par : ${signature.signataire_nom || loc}`, xP + 12, sy + 62, { width: sw - 24 })
+          .text(`Le : ${signature.horodatage}`, { width: sw - 24 })
+          .text(`Consentement explicite : oui${signature.ip ? '  ·  IP ' + signature.ip : ''}`, { width: sw - 24 });
+      }
+      doc.y = sy + sh + 8; doc.x = L;
+      if (signature) {
+        doc.fillColor('#8A948E').font('Helvetica').fontSize(7)
+          .text(`Empreinte du document (SHA-256) : ${signature.hash_document || '—'}`, L, doc.y, { width: W });
+      }
+
+      // ===== Pied de page : bandeau vert, pagination =====
+      const range = doc.bufferedPageRange();
+      const foot = [nomCamping, camping.adresse, camping.siret ? 'SIRET ' + camping.siret : null].filter(Boolean).join('  ·  ');
+      for (let p = range.start; p < range.start + range.count; p++) {
+        doc.switchToPage(p);
+        const bas = doc.page.margins.bottom;
+        doc.page.margins.bottom = 0;            // écrire dans la marge sans créer de page
+        const fy = doc.page.height - 34;
+        doc.rect(0, fy, doc.page.width, 34).fill(VERT);
+        doc.rect(0, fy, doc.page.width, 1.5).fill(OR);
+        doc.fillColor('#FFFFFF').font('Helvetica').fontSize(7.5).text(foot, L, fy + 13, { width: W - 70, lineBreak: false, ellipsis: true });
+        doc.fillColor(BLANC_VERT).font('Helvetica-Bold').fontSize(7.5)
+          .text(`${contrat.numero ? contrat.numero + '  ·  ' : ''}Page ${p - range.start + 1} / ${range.count}`, R - 140, fy + 13, { width: 140, align: 'right', lineBreak: false });
+        doc.page.margins.bottom = bas;
       }
 
       doc.end();
@@ -811,7 +928,7 @@ function buildRecapPdf({ camping = {}, resident = {}, document = {}, preuve = nu
   });
 }
 
-module.exports = { buildContratPdf, buildFacturePdf, buildRelevePdf, buildRemisePdf, buildRecapPdf, mergeClauses, fmtDate, fmtEur, canEmbedImage };
+module.exports = { buildContratPdf, buildFacturePdf, buildRelevePdf, buildRemisePdf, buildRecapPdf, mergeClauses, blocsContrat, fmtDate, fmtEur, canEmbedImage };
 
 // Vérifie qu'une image est décodable par le moteur PDF (PNG/JPEG standard, non-CMYK).
 function canEmbedImage(buffer) {

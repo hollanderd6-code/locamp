@@ -5334,6 +5334,7 @@ async function vueSignatures() {
     </div>`;
 }
 
+// Variables de secours si la liste du serveur n'arrive pas.
 const VARS_CONTRAT = [
   ['{{nom}}', 'Nom du résident'], ['{{prenom}}', 'Prénom'], ['{{emplacement}}', 'N° d\u2019emplacement'],
   ['{{secteur}}', 'Secteur'], ['{{montant}}', 'Loyer mensuel'], ['{{date_debut}}', 'Début du contrat'], ['{{date_fin}}', 'Fin du contrat'],
@@ -5363,15 +5364,37 @@ window.formModeleContrat = async (id) => {
     const { modeles } = await api('/api/contrat-modeles');
     m = (modeles || []).find((x) => x.id === id) || null;
   }
+  // Variables tirées de la fiche du résident et du tarif, groupées, avec un exemple.
+  const vr = await api('/api/contrat-modeles/variables').catch(() => null);
+  const vars = vr && vr.variables ? vr.variables
+    : VARS_CONTRAT.map(([v, l]) => ({ cle: v.slice(2, -2), libelle: l, valeur: '', groupe: 'Variables' }));
+  const groupes = [...new Set(vars.map((v) => v.groupe))];
+  const complet = !m || ['importe', 'complet'].includes(m.type);
   openDrawer(`
     <h2>${m ? 'Modifier le modèle' : 'Nouveau modèle de contrat'}</h2>
-    <p class="muted" style="margin-top:4px">Clique une variable pour l\u2019insérer à l\u2019endroit du curseur — elle sera remplacée automatiquement à la création de chaque contrat.</p>
-    <div style="display:flex;gap:6px;flex-wrap:wrap;margin:10px 0">${VARS_CONTRAT.map(([v, l]) => `<button type="button" class="btn btn-ghost btn-sm" data-act="insererVarModele" data-a1="${v}" title="${esc(l)}">${esc(v)}</button>`).join('')}</div>
+    <p class="muted" style="margin-top:4px">Placez le curseur dans le texte puis cliquez une information : elle sera remplie
+      automatiquement pour chaque locataire${vr && vr.exemple ? ` (exemple affiché : ${esc(vr.exemple)})` : ''}.</p>
+    <div class="var-groupes" style="margin:10px 0 4px;max-height:240px;overflow:auto">${groupes.map((g) => `
+      <div style="margin-bottom:8px"><div class="muted" style="font-size:12px;font-weight:600;margin-bottom:4px">${esc(g)}</div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">${vars.filter((v) => v.groupe === g).map((v) => `
+          <button type="button" class="btn btn-ghost btn-sm" data-act="insererVarModele" data-a1="{{${esc(v.cle)}}}"
+            title="{{${esc(v.cle)}}}${v.valeur ? ' — ex. : ' + esc(v.valeur) : ''}">${esc(v.libelle)}</button>`).join('')}</div>
+      </div>`).join('')}</div>
     <form id="f-modele" class="form-grid">
       <label class="full">Nom du modèle *<input name="nom" required value="${m ? esc(m.nom) : ''}" placeholder="Contrat résidentiel annuel"></label>
-      <label class="full">Texte du contrat (clauses)
+      <label class="full">Type
+        <select name="type">
+          <option value="complet"${complet ? ' selected' : ''}>Contrat complet (ce texte est tout le contrat)</option>
+          <option value="clauses"${complet ? '' : ' selected'}>Clauses ajoutées au contrat standard de Locamp</option>
+        </select></label>
+      <label class="full">Texte du contrat
         <textarea id="modele-clauses" name="clauses" rows="18" style="width:100%;font-family:ui-monospace,monospace;font-size:12.5px">${m ? esc(m.clauses || '') : ''}</textarea></label>
-      <div class="full"><button class="btn btn-primary btn-block">${m ? 'Enregistrer' : 'Créer le modèle'}</button></div>
+      <p class="muted full" style="font-size:12px;margin:0">Mise en page automatique : une ligne en MAJUSCULES devient un titre,
+        « 1. » un article numéroté, « - » une puce. L\u2019en-tête du camping, le logo et les cadres de signature sont ajoutés par Locamp.</p>
+      <div class="full" style="display:flex;gap:8px">
+        <button type="button" class="btn btn-ghost" data-act="apercuModeleContrat" style="flex:1">Aperçu PDF</button>
+        <button class="btn btn-primary" style="flex:2">${m ? 'Enregistrer' : 'Créer le modèle'}</button>
+      </div>
     </form>`);
   $('#f-modele').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -5382,6 +5405,25 @@ window.formModeleContrat = async (id) => {
       closeDrawer(); chargerModelesContrat();
     } catch (err) { toast(err.message, true); }
   });
+};
+
+/* Aperçu du modèle en cours d'édition (non enregistré), rempli avec un vrai locataire. */
+window.apercuModeleContrat = async () => {
+  const f = $('#f-modele'); if (!f) return;
+  // Onglet ouvert tout de suite (sinon bloqué comme fenêtre surgissante), rempli ensuite.
+  const onglet = window.open('', '_blank');
+  try {
+    const headers = { Authorization: 'Bearer ' + TOKEN, 'Content-Type': 'application/json' };
+    if (ACTIVE_CAMPING) headers['x-camping-id'] = ACTIVE_CAMPING;
+    const r = await fetch(API + '/api/contrat-modeles/apercu', {
+      method: 'POST', headers,
+      body: JSON.stringify({ clauses: f.querySelector('[name=clauses]').value, type: f.querySelector('[name=type]').value }),
+    });
+    if (!r.ok) { const d = await r.json().catch(() => ({})); throw new Error(d.error || 'Aperçu indisponible'); }
+    const url = URL.createObjectURL(await r.blob());
+    if (onglet) onglet.location.href = url; else window.open(url, '_blank');
+    setTimeout(() => URL.revokeObjectURL(url), 120000);
+  } catch (e) { if (onglet) onglet.close(); toast(e.message, true); }
 };
 
 window.insererVarModele = (v) => {
@@ -6194,6 +6236,7 @@ async function vueParametres() {
   const rl = p.relances || {};
   const { articles } = await api('/api/articles?inclure_inactifs=1').catch(() => ({ articles: [] }));
   const { url: logoUrl } = await api('/api/camping/logo').catch(() => ({ url: null }));
+  const { url: signatureUrl } = await api('/api/camping/signature').catch(() => ({ url: null }));
   const efRes = await api('/api/efacture/connexion').catch(() => ({ connexion: null }));
   const efPlats = await api('/api/efacture/plateformes').catch(() => ({ plateformes: [] }));
   window._efPlats = efPlats.plateformes || [];
@@ -6238,6 +6281,20 @@ async function vueParametres() {
           <input type="file" id="logo-file" accept="image/png,image/jpeg">
           <button class="btn btn-ghost btn-sm" data-act="uploadLogo">Téléverser</button>
           <p class="muted" style="margin:6px 0 0">PNG ou JPG, format paysage de préférence. Apparaît en haut des factures.</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:16px">
+      <h2>Signature et tampon</h2>
+      <div class="logo-row">
+        <div class="logo-preview">${signatureUrl ? `<img src="${signatureUrl}" alt="signature et tampon">` : '<span class="muted">Aucune</span>'}</div>
+        <div>
+          <input type="file" id="signature-file" accept="image/png,image/jpeg">
+          <button class="btn btn-ghost btn-sm" data-act="uploadSignature">Téléverser</button>
+          ${signatureUrl ? '<button class="btn btn-ghost btn-sm" data-act="supprimerSignature">Retirer</button>' : ''}
+          <p class="muted" style="margin:6px 0 0">Photo ou scan de la signature du gérant avec le tampon du camping, sur fond blanc.
+            Apparaît dans le cadre « Le bailleur » de chaque contrat.</p>
         </div>
       </div>
     </div>
@@ -6460,6 +6517,20 @@ window.uploadLogo = async () => {
   if (!input.files || !input.files[0]) { toast('Choisis une image', true); return; }
   const fd = new FormData(); fd.append('file', input.files[0]);
   try { await api('/api/camping/logo', { method: 'POST', body: fd }); toast('Logo mis à jour'); route(); }
+  catch (err) { toast(err.message, true); }
+};
+
+window.uploadSignature = async () => {
+  const input = $('#signature-file');
+  if (!input.files || !input.files[0]) { toast('Choisis une image', true); return; }
+  const fd = new FormData(); fd.append('file', input.files[0]);
+  try { await api('/api/camping/signature', { method: 'POST', body: fd }); toast('Signature et tampon enregistrés'); route(); }
+  catch (err) { toast(err.message, true); }
+};
+
+window.supprimerSignature = async () => {
+  if (!await askConfirm('Retirer la signature et le tampon ? Les prochains contrats auront un cadre « Le bailleur » vide, à signer à la main.', { titre: 'Retirer la signature', ok: 'Retirer', danger: true })) return;
+  try { await api('/api/camping/signature', { method: 'DELETE' }); toast('Signature retirée'); route(); }
   catch (err) { toast(err.message, true); }
 };
 
