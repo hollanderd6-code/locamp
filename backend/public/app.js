@@ -2360,7 +2360,9 @@ async function vueFicheClient(id) {
     api('/api/contrats?resident_id=' + id).catch(() => ({ contrats: [] })),
   ]);
   const lesContrats = (ctrRes.contrats || []).filter((c) => c.statut !== 'annule');
-  const fact = cfgRes.facturation || {};
+  // Sans montant propre : le tarif du camping (selon le foyer) s'applique.
+  const parTarifCamping = cfgRes.source === 'camping';
+  const fact = (parTarifCamping ? cfgRes.effective : cfgRes.facturation) || {};
   const factLignes = fact.lignes || [];
   const aConfig = Number(fact.loyer_mensuel || 0) > 0 || factLignes.length > 0;
   const messages = msgRes.messages;
@@ -2545,7 +2547,9 @@ async function vueFicheClient(id) {
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
           <div>
             <h2 style="margin:0">Facturation récurrente</h2>
-            <p class="muted" style="margin:2px 0 0;font-size:12.5px">Le « montant type » facturé chaque mois. Modifiable à tout moment (révision de tarif).</p>
+            <p class="muted" style="margin:2px 0 0;font-size:12.5px">${parTarifCamping
+              ? 'Tarif du camping, selon le foyer (Réglages › Tarif du camping). « Configurer » donne à ce résident un tarif particulier.'
+              : 'Le « montant type » facturé chaque mois. Modifiable à tout moment (révision de tarif).'}</p>
           </div>
           <button class="btn btn-ghost btn-sm" data-act="formFacturation" data-a1="${id}">Configurer</button>
         </div>
@@ -6004,6 +6008,99 @@ window.efRecueStatut = async (id, statut) => {
 };
 function dfrTaux(t) { const n = Number(t || 0); return Number.isInteger(n) ? String(n) : String(n).replace('.', ','); }
 
+/* --- Tarif du camping : un tarif pour tous, ajusté selon le foyer --- */
+async function chargerTarifCamping() {
+  const form = $('#f-tarif');
+  const zone = $('#tarif-foyers');
+  if (!form || !zone) return;
+  let donnees;
+  try { donnees = await api('/api/factures/tarif-camping'); }
+  catch (err) { zone.textContent = err.message; return; }
+  const tarif = donnees.tarif || {};
+  const lignes = tarif.lignes || [];
+  const champ = (n, v) => { if (v != null && v !== '' && form.elements[n]) form.elements[n].value = v; };
+  champ('actif', tarif.loyer ? String(tarif.actif !== false) : 'true');
+  champ('tva', tarif.tva ?? 10);
+  champ('loyer', tarif.loyer);
+  [0, 1, 2].forEach((i) => { champ(`l${i + 1}_designation`, lignes[i]?.designation); champ(`l${i + 1}_pu`, lignes[i]?.pu_ttc); });
+  const s = tarif.supplements || {};
+  champ('adulte', s.adulte); champ('enfant', s.enfant); champ('animal', s.animal);
+
+  const lire = () => {
+    const f = Object.fromEntries(new FormData(form).entries());
+    const n = (v) => Number(String(v || '').replace(',', '.')) || 0;
+    return {
+      actif: f.actif === 'true', tva: Number(f.tva), loyer: n(f.loyer),
+      lignes: [1, 2, 3].map((i) => ({ designation: (f[`l${i}_designation`] || '').trim(), pu_ttc: n(f[`l${i}_pu`]) }))
+        .filter((l) => l.designation && l.pu_ttc > 0),
+      supplements: { adulte: n(f.adulte), enfant: n(f.enfant), animal: n(f.animal) },
+    };
+  };
+  const total = (t, r) => {
+    if (!t.actif || !(t.loyer > 0)) return null;
+    return t.loyer + t.lignes.reduce((a, l) => a + l.pu_ttc, 0)
+      + t.supplements.adulte * Math.max(0, r.adultes - 1) + t.supplements.enfant * r.enfants + t.supplements.animal * r.animaux;
+  };
+
+  const residents = donnees.residents || [];
+  if (!residents.length) { zone.textContent = 'Aucun résident sur un emplacement.'; return; }
+  const nb = (r, k, min) => `<input type="number" min="${min}" max="20" step="1" value="${r[k]}" data-k="${k}" style="width:64px">`;
+  zone.classList.remove('muted');
+  zone.innerHTML = `
+    <table><thead><tr><th>Empl.</th><th>Résident</th><th class="right">Adultes</th><th class="right">Enfants &lt; 7 ans</th><th class="right">Animaux</th><th class="right">Par mois</th></tr></thead>
+    <tbody>${residents.map((r) => `<tr data-id="${r.id}" data-source="${r.source}">
+      <td data-l="Empl.">${esc(String(r.emplacement ?? ''))}</td>
+      <td data-l="Résident">${esc(`${r.prenom || ''} ${r.nom || ''}`.trim())}</td>
+      <td class="right" data-l="Adultes">${nb(r, 'adultes', 1)}</td>
+      <td class="right" data-l="Enfants < 7 ans">${nb(r, 'enfants', 0)}</td>
+      <td class="right" data-l="Animaux">${nb(r, 'animaux', 0)}</td>
+      <td class="right" data-l="Par mois" data-total></td></tr>`).join('')}</tbody></table>
+    <div style="margin-top:12px"><button class="btn btn-primary" id="btn-foyers" disabled>Enregistrer les foyers</button></div>`;
+
+  const ligneDe = (tr) => {
+    const v = (k, min) => { const x = Math.floor(Number(tr.querySelector(`[data-k="${k}"]`).value)); return Number.isFinite(x) && x >= min ? Math.min(x, 20) : min; };
+    return { id: tr.dataset.id, adultes: v('adultes', 1), enfants: v('enfants', 0), animaux: v('animaux', 0) };
+  };
+  const initial = {}; residents.forEach((r) => { initial[r.id] = `${r.adultes}/${r.enfants}/${r.animaux}`; });
+  const modifies = () => [...zone.querySelectorAll('tr[data-id]')].map(ligneDe)
+    .filter((r) => initial[r.id] !== `${r.adultes}/${r.enfants}/${r.animaux}`);
+  const rafraichir = () => {
+    const t = lire();
+    zone.querySelectorAll('tr[data-id]').forEach((tr) => {
+      const cell = tr.querySelector('[data-total]');
+      if (tr.dataset.source !== 'camping') {
+        cell.innerHTML = `<span class="muted" title="Tarif réglé sur la fiche du résident">${tr.dataset.source === 'modele' ? 'modèle du logement' : 'tarif particulier'}</span>`;
+        return;
+      }
+      const m = total(t, ligneDe(tr));
+      cell.innerHTML = m == null ? '<span class="muted">—</span>' : `<strong>${eur(m)}</strong>`;
+    });
+    $('#btn-foyers').disabled = !modifies().length;
+  };
+  zone.addEventListener('input', rafraichir);
+  form.addEventListener('input', rafraichir);
+  rafraichir();
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const t = lire();
+    if (t.actif && !(t.loyer > 0)) { toast('Indiquez le prix de la parcelle.', true); return; }
+    try { await api('/api/factures/tarif-camping', { method: 'PUT', body: { tarif: t } }); toast('Tarif enregistré'); }
+    catch (err) { toast(err.message, true); }
+  });
+  $('#btn-foyers').addEventListener('click', async () => {
+    const foyers = modifies();
+    if (!foyers.length) return;
+    const btn = $('#btn-foyers'); btn.disabled = true;
+    try {
+      await api('/api/factures/tarif-camping', { method: 'PUT', body: { foyers } });
+      foyers.forEach((r) => { initial[r.id] = `${r.adultes}/${r.enfants}/${r.animaux}`; });
+      toast(foyers.length > 1 ? `${foyers.length} foyers enregistrés` : 'Foyer enregistré');
+    } catch (err) { toast(err.message, true); }
+    rafraichir();
+  });
+}
+
 async function vueParametres() {
   const { camping: c } = await api('/api/camping');
   const p = c.parametres || {};
@@ -6089,6 +6186,32 @@ async function vueParametres() {
         <label>Envoi auto de la facture<select name="email_auto"><option value="true"${fp.email_auto === false ? '' : ' selected'}>Activé</option><option value="false"${fp.email_auto === false ? ' selected' : ''}>Désactivé</option></select></label>
         <div class="full"><button class="btn btn-primary">Enregistrer la facturation</button></div>
       </form>
+    </div>
+
+    <div class="card" style="margin-top:16px">
+      <h2>Tarif du camping</h2>
+      <p class="muted" style="margin-top:2px">Facturé chaque mois à chaque résident d'un emplacement, selon son foyer. Prix TTC.
+        Un résident à qui vous donnez un tarif particulier (« Configurer » sur sa fiche) garde le sien.</p>
+      <form id="f-tarif" class="form-grid" style="margin-top:12px">
+        <label>Appliquer ce tarif<select name="actif"><option value="true">Oui</option><option value="false">Non</option></select></label>
+        <label>TVA (%)<select name="tva">${[10, 20, 5.5, 0].map((v) => `<option value="${v}">${String(v).replace('.', ',')} %</option>`).join('')}</select></label>
+        <label>Parcelle, pour une personne (€ / mois)<input name="loyer" type="number" step="0.01" min="0" placeholder="374.00"></label>
+        <span></span>
+        <label>Ligne fixe<input name="l1_designation" placeholder="Forfait Confort"></label>
+        <label>Montant (€ / mois)<input name="l1_pu" type="number" step="0.01" min="0" placeholder="3.05"></label>
+        <label>Ligne fixe<input name="l2_designation" placeholder="Redevance ordures ménagères"></label>
+        <label>Montant (€ / mois)<input name="l2_pu" type="number" step="0.01" min="0" placeholder="17.50"></label>
+        <label>Ligne fixe (facultatif)<input name="l3_designation"></label>
+        <label>Montant (€ / mois)<input name="l3_pu" type="number" step="0.01" min="0"></label>
+        <label>Par adulte en plus du premier (€ / mois)<input name="adulte" type="number" step="0.01" min="0" placeholder="63.50"></label>
+        <label>Par enfant de moins de 7 ans (€ / mois)<input name="enfant" type="number" step="0.01" min="0" placeholder="27.00"></label>
+        <label>Par animal domestique (€ / mois)<input name="animal" type="number" step="0.01" min="0" placeholder="9.50"></label>
+        <span></span>
+        <div class="full"><button class="btn btn-primary">Enregistrer le tarif</button></div>
+      </form>
+      <h3 style="margin:22px 0 4px">Foyers</h3>
+      <p class="muted" style="margin:0">Nombre de personnes de chaque emplacement. Le total se met à jour pendant la saisie.</p>
+      <div id="tarif-foyers" class="muted" style="margin-top:10px">Chargement&hellip;</div>
     </div>
 
     <div class="card" style="margin-top:16px">
@@ -6193,6 +6316,8 @@ async function vueParametres() {
     try { await api('/api/camping/parametres', { method: 'PUT', body: { facturation, exercice_debut_mois: Number(f.exercice_debut_mois || 1) } }); toast('Facturation enregistrée'); }
     catch (err) { toast(err.message, true); }
   });
+
+  chargerTarifCamping();
 
   $('#f-taxe').addEventListener('submit', async (e) => {
     e.preventDefault();
