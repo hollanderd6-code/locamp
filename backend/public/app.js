@@ -5462,11 +5462,15 @@ window.importerModeleContrat = () => {
 };
 
 window.nouveauContrat = async (residentId) => {
-  const [{ modeles }, { resident: r }] = await Promise.all([
+  const [{ modeles }, { resident: r }, cfg] = await Promise.all([
     api('/api/contrat-modeles').catch(() => ({ modeles: [] })),
     api('/api/residents/' + residentId),
+    api('/api/factures/config/' + residentId).catch(() => ({})),
   ]);
   const an = new Date().getFullYear();
+  // Loyer du tarif appliqué au locataire (tarif du camping, du logement ou particulier).
+  const loyerTarif = Number(cfg?.effective?.loyer_mensuel || 0);
+  const origineLoyer = cfg?.source === 'camping' ? 'tarif du camping' : cfg?.source === 'modele' ? 'tarif du logement' : 'tarif particulier';
   openDrawer(`
     <h2>Nouveau contrat — ${esc((r.prenom || '') + ' ' + r.nom)}</h2>
     <p class="muted" style="margin-top:4px">Le contrat est généré depuis le modèle (variables remplies), puis vous pourrez l\u2019envoyer en signature.</p>
@@ -5476,7 +5480,10 @@ window.nouveauContrat = async (residentId) => {
           .concat(modeles.map((m) => `<option value="${m.id}">${esc(m.nom)}</option>`)).join('')}</select></label>
       <label>Début *<input type="date" name="date_debut" required value="${an}-01-01"></label>
       <label>Fin *<input type="date" name="date_fin" required value="${an}-12-31"></label>
-      <label>Loyer mensuel (€ TTC)<input type="number" step="0.01" min="0" name="montant_mensuel" placeholder="0"></label>
+      <label>Loyer mensuel (€ TTC)<input type="number" step="0.01" min="0" name="montant_mensuel" placeholder="0"${loyerTarif ? ` value="${loyerTarif}"` : ''}></label>
+      <p class="muted full" style="margin:-6px 0 0;font-size:12px">${loyerTarif
+        ? `Repris du ${origineLoyer}. Modifiez-le seulement pour un prix négocié avec ce locataire.`
+        : 'Aucun tarif configuré pour ce locataire : saisissez le loyer.'}</p>
       <div class="full"><button class="btn btn-primary btn-block">Créer le contrat</button></div>
     </form>`);
   $('#f-contrat').addEventListener('submit', async (e) => {
