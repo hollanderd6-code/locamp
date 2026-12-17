@@ -2,6 +2,7 @@ const express = require('express');
 const { supabase } = require('../lib/supabase');
 const { writeAudit } = require('../lib/audit');
 const { auth, campingScope, requireRole } = require('../middleware/auth');
+const { ajouterPrestationsAuBrouillon, brouillonDuResident, retirerPrestationDuBrouillon } = require('../lib/facturation');
 
 const router = express.Router();
 router.use(auth, campingScope);
@@ -32,14 +33,50 @@ function chargeMontants(conso, tarif) {
   return { pu_ht: r2(tarif.prix / (1 + tarif.taux / 100)), taux_tva: tarif.taux, montant_ht: r2(ttc / (1 + tarif.taux / 100)), montant_ttc: ttc };
 }
 
-// Vérifie que toutes les charges visées sont modifiables (statut en_cours). Une charge
-// déjà facturée ou annulée est verrouillée (elle est engagée sur une facture émise).
+// Vérifie que toutes les charges visées sont modifiables : en attente, ou posées
+// sur un BROUILLON dont on sait retirer la ligne. Une charge d'une facture émise
+// (ou annulée) est verrouillée.
 async function chargesModifiables(cid, ids) {
   const real = [...new Set(ids.filter(Boolean))];
   if (!real.length) return { ok: true };
-  const { data } = await supabase.from('prestations').select('id,statut').eq('camping_id', cid).in('id', real);
-  const bloquee = (data || []).find((p) => p.statut !== 'en_cours');
-  return bloquee ? { ok: false, statut: bloquee.statut } : { ok: true };
+  const { data } = await supabase.from('prestations').select('id,statut,facture_id').eq('camping_id', cid).in('id', real);
+  for (const p of (data || [])) {
+    if (p.statut === 'en_cours') continue;
+    if (p.statut === 'facturee' && p.facture_id) {
+      const { data: f } = await supabase.from('factures').select('statut,lignes').eq('camping_id', cid).eq('id', p.facture_id).maybeSingle();
+      if (f && f.statut === 'brouillon') {
+        if ((f.lignes || []).some((l) => l.prestation_id === p.id)) continue;
+        return { ok: false, message: 'Impossible : la charge est sur un brouillon modifié à la main. Supprimez ce brouillon puis réessayez (le brouillon suivant reprendra les charges).' };
+      }
+    }
+    return { ok: false, statut: p.statut };
+  }
+  return { ok: true };
+}
+const messageVerrou = (g, verbe) => g.message
+  || `Impossible : une charge concernée est déjà ${g.statut === 'facturee' ? 'facturée' : g.statut}. Fais un avoir sur la facture avant de ${verbe} ce relevé.`;
+
+// Retire du brouillon les charges visées (elles redeviennent en attente).
+// Renvoie, pour chaque charge retirée, l'id du brouillon qui la portait.
+async function retirerDesBrouillons(cid, ids) {
+  const ou = {};
+  for (const pid of [...new Set(ids.filter(Boolean))]) {
+    const fid = await retirerPrestationDuBrouillon(cid, pid);
+    if (fid) ou[pid] = fid;
+  }
+  return ou;
+}
+
+// Pose une charge en attente sur un brouillon (s'il l'est encore).
+async function poserSurBrouillon(cid, factureId, prestationId) {
+  if (!factureId || !prestationId) return false;
+  const [{ data: f }, { data: p }] = await Promise.all([
+    supabase.from('factures').select('id,statut,resident_id,lignes,total_ht,total_tva,total_ttc').eq('camping_id', cid).eq('id', factureId).maybeSingle(),
+    supabase.from('prestations').select('id,statut,resident_id,designation,quantite,pu_ht,taux_tva,montant_ttc,date_debut,date_fin').eq('camping_id', cid).eq('id', prestationId).maybeSingle(),
+  ]);
+  if (!f || f.statut !== 'brouillon' || !p || p.statut !== 'en_cours' || p.resident_id !== f.resident_id) return false;
+  await ajouterPrestationsAuBrouillon(cid, f, [p]);
+  return true;
 }
 
 // (Re)calcule la charge d'un relevé selon son prédécesseur. Crée / met à jour / supprime
@@ -204,8 +241,18 @@ router.post('/releve', requireRole('admin', 'gestionnaire'), async (req, res) =>
     }).select().single();
     if (error) throw error;
 
-    await writeAudit(req, { action: 'create', entite: 'releves_compteurs', entite_id: releve.id, apres: { type: t, index_kwh, conso, prestation_id: prestation?.id || null } });
-    res.status(201).json({ releve, prestation, info, alerte, unite: T.unite });
+    // La charge rejoint directement le brouillon du résident, s'il en a un ;
+    // sinon elle attend et sera reprise par le prochain brouillon généré.
+    let brouillon = null;
+    if (prestation) {
+      try {
+        const f = await brouillonDuResident(req.activeCampingId, prestation.resident_id);
+        if (f && await poserSurBrouillon(req.activeCampingId, f.id, prestation.id)) brouillon = { id: f.id };
+      } catch (e) { console.error('[compteurs:brouillon]', e.message); }
+    }
+
+    await writeAudit(req, { action: 'create', entite: 'releves_compteurs', entite_id: releve.id, apres: { type: t, index_kwh, conso, prestation_id: prestation?.id || null, brouillon: brouillon?.id || null } });
+    res.status(201).json({ releve, prestation, brouillon, info, alerte, unite: T.unite });
   } catch (e) { console.error('[compteurs:releve]', e.message); res.status(500).json({ error: 'Erreur serveur' }); }
 });
 
@@ -258,9 +305,9 @@ router.put('/releve/:id', requireRole('admin', 'gestionnaire'), async (req, res)
     }
 
     const g = await chargesModifiables(cid, [releve.prestation_id, next && next.prestation_id]);
-    if (!g.ok) {
-      return res.status(409).json({ error: `Impossible : une charge concernée est déjà ${g.statut === 'facturee' ? 'facturée' : g.statut}. Fais un avoir sur la facture avant de corriger ce relevé.` });
-    }
+    if (!g.ok) return res.status(409).json({ error: messageVerrou(g, 'corriger') });
+    // Charges posées sur un brouillon : retirées le temps du recalcul, reposées ensuite.
+    const surBrouillon = await retirerDesBrouillons(cid, [releve.prestation_id, next && next.prestation_id]);
 
     const [{ data: resident }, { data: camp }] = await Promise.all([
       supabase.from('residents').select('id').eq('camping_id', cid).eq('emplacement_id', releve.emplacement_id).eq('actif', true).limit(1).maybeSingle(),
@@ -275,12 +322,15 @@ router.put('/releve/:id', requireRole('admin', 'gestionnaire'), async (req, res)
       .update({ index_kwh: newIndex, date_releve: newDate, conso_kwh: rSelf.conso, prestation_id: rSelf.prestation_id })
       .eq('camping_id', cid).eq('id', releve.id);
 
+    await poserSurBrouillon(cid, surBrouillon[releve.prestation_id], rSelf.prestation_id);
+
     // 2) le relevé suivant (son prédécesseur est désormais ce relevé corrigé)
     if (next) {
       const rNext = await appliquerCharge(cid, energie, resident, next, selfRow, next.prestation_id);
       await supabase.from('releves_compteurs')
         .update({ conso_kwh: rNext.conso, prestation_id: rNext.prestation_id })
         .eq('camping_id', cid).eq('id', next.id);
+      await poserSurBrouillon(cid, surBrouillon[next.prestation_id], rNext.prestation_id);
     }
 
     await writeAudit(req, { action: 'update', entite: 'releves_compteurs', entite_id: releve.id,
@@ -309,9 +359,8 @@ router.delete('/releve/:id', requireRole('admin', 'gestionnaire'), async (req, r
     const next = pos >= 0 && pos < asc.length - 1 ? asc[pos + 1] : null;
 
     const g = await chargesModifiables(cid, [releve.prestation_id, next && next.prestation_id]);
-    if (!g.ok) {
-      return res.status(409).json({ error: `Impossible : une charge concernée est déjà ${g.statut === 'facturee' ? 'facturée' : g.statut}. Fais un avoir sur la facture avant de supprimer ce relevé.` });
-    }
+    if (!g.ok) return res.status(409).json({ error: messageVerrou(g, 'supprimer') });
+    const surBrouillon = await retirerDesBrouillons(cid, [releve.prestation_id, next && next.prestation_id]);
 
     const [{ data: resident }, { data: camp }] = await Promise.all([
       supabase.from('residents').select('id').eq('camping_id', cid).eq('emplacement_id', releve.emplacement_id).eq('actif', true).limit(1).maybeSingle(),
@@ -330,6 +379,7 @@ router.delete('/releve/:id', requireRole('admin', 'gestionnaire'), async (req, r
       await supabase.from('releves_compteurs')
         .update({ conso_kwh: rNext.conso, prestation_id: rNext.prestation_id })
         .eq('camping_id', cid).eq('id', next.id);
+      await poserSurBrouillon(cid, surBrouillon[next.prestation_id], rNext.prestation_id);
     }
 
     await writeAudit(req, { action: 'delete', entite: 'releves_compteurs', entite_id: releve.id,

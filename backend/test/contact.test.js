@@ -20,7 +20,7 @@ async function monter(store) {
     q.update = (patch) => {
       const u = up(patch);
       return { eq: () => ({ eq: (k, v) => {
-        u.eq(k, v);
+        u.eq(k, v).then(() => {});   // applique la modification
         return { select: () => ({ single: () => Promise.resolve({ data: (store[t] || []).find((x) => x[k] === v), error: null }) }) };
       } }) };
     };
