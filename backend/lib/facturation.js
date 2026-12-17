@@ -160,9 +160,7 @@ function buildLignes(contrat, resident, periode, parametres) {
 
   const ts = parametres?.taxe_sejour;
   if (ts && ts.actif && Number(ts.tarif_nuit_personne) > 0) {
-    const occ = resident?.foyer?.occupants ?? resident?.foyer?.personnes ?? 1;
-    const personnes = Number(occ) || 1;
-    const nuits = activeDays;
+    const { personnes, nuits } = taxeSejourResident(resident, periode, activeDays);
     const montant = Math.round(Number(ts.tarif_nuit_personne) * personnes * nuits * 100) / 100;
     if (montant > 0) {
       lignes.push({
@@ -174,6 +172,19 @@ function buildLignes(contrat, resident, periode, parametres) {
     }
   }
   return lignes;
+}
+
+// Taxe de séjour d'un résident pour un mois : personnes = adultes du foyer
+// (les mineurs en sont exonérés) ; nuits = jours de présence du mois, sauf si
+// un nombre a été saisi pour ce mois (foyer.nuits['AAAA-MM'], absence).
+function taxeSejourResident(resident, periode, joursPresence) {
+  const f = (resident && resident.foyer) || {};
+  const occ = f.adultes ?? f.occupants ?? f.personnes ?? 1;
+  const personnes = Math.max(1, Math.floor(Number(occ)) || 1);
+  const saisi = f.nuits && f.nuits[periode];
+  const n = Math.floor(Number(saisi));
+  const nuits = saisi != null && saisi !== '' && Number.isFinite(n) && n >= 0 ? Math.min(n, joursPresence) : joursPresence;
+  return { personnes, nuits };
 }
 
 // Composition du foyer utile au tarif : adultes (1 au moins), enfants de
@@ -642,4 +653,4 @@ async function runFacturationMensuelle(campingId, periode) {
   return res;
 }
 
-module.exports = { estFactureDePeriode, runFacturationMensuelle, runFacturationResident, emettreFacture, creerFacture, buildLignes, computeTotals, htDepuisTtc, resoudreFacturation, facturationDepuisTarif, compositionFoyer, genererPdfFacture, genererProformaPdf, envoyerFactureEmail, currentPeriode };
+module.exports = { estFactureDePeriode, runFacturationMensuelle, runFacturationResident, emettreFacture, creerFacture, buildLignes, computeTotals, htDepuisTtc, resoudreFacturation, facturationDepuisTarif, compositionFoyer, taxeSejourResident, genererPdfFacture, genererProformaPdf, envoyerFactureEmail, currentPeriode };
