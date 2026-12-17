@@ -3015,7 +3015,7 @@ window.formFacturation = async (residentId) => {
 window.editerLignesFacture = async (factureId) => {
   const { facture } = await api('/api/factures/' + factureId);
   const ligne = (l = {}) => `
-    <div class="fl-ligne" style="display:flex;gap:6px;margin-bottom:8px;align-items:center;flex-wrap:wrap">
+    <div class="fl-ligne" data-meta="${esc(JSON.stringify({ date_debut: l.date_debut || null, date_fin: l.date_fin || null, nuits: l.nuits ?? null, origine: l.origine || null, prestation_id: l.prestation_id || null }))}" style="display:flex;gap:6px;margin-bottom:8px;align-items:center;flex-wrap:wrap">
       <input name="designation" placeholder="Désignation" value="${esc(l.designation || '')}" style="flex:1;min-width:160px">
       <input name="quantite" type="number" step="0.01" value="${l.quantite != null ? l.quantite : 1}" style="width:66px" title="Quantité">
       <input name="pu_ttc" type="number" step="0.01" placeholder="PU TTC" value="${l.pu_ttc != null ? l.pu_ttc : ''}" style="width:96px" title="Prix unitaire TTC">
@@ -3037,7 +3037,10 @@ window.editerLignesFacture = async (factureId) => {
   $('#fl-add').addEventListener('click', () => $('#fl-lignes').insertAdjacentHTML('beforeend', ligne()));
   $('#f-lignes').addEventListener('submit', async (e) => {
     e.preventDefault();
+    // Dates, nuits et marqueurs (ligne périodique, charge reprise) suivent la ligne.
+    const meta = (el) => { try { return JSON.parse(el.dataset.meta || '{}'); } catch (_) { return {}; } };
     const lignes = [...document.querySelectorAll('#fl-lignes .fl-ligne')].map((el) => ({
+      ...meta(el),
       designation: el.querySelector('[name=designation]').value.trim(),
       quantite: Number(el.querySelector('[name=quantite]').value || 1),
       pu_ttc: Number(el.querySelector('[name=pu_ttc]').value || 0),
@@ -4579,7 +4582,7 @@ window.releverCompteur = async (empId) => {
   try {
     const r = await api('/api/compteurs/releve', { method: 'POST', body: { emplacement_id: empId, index_kwh: Number(v), type: COMPTEUR_TYPE } });
     if (r.alerte) toast(r.alerte, true);
-    else if (r.prestation) toast(`Relevé enregistré — charge de ${eur(r.prestation.montant_ttc)} créée (${Number(r.releve.conso_kwh)} ${r.unite})`);
+    else if (r.prestation) toast(`Relevé enregistré — charge de ${eur(r.prestation.montant_ttc)} (${Number(r.releve.conso_kwh)} ${r.unite}) ${r.brouillon ? 'ajoutée au brouillon de facture' : 'en attente du prochain brouillon'}`);
     else toast(r.info || 'Relevé enregistré');
     /* apresReleve place le curseur sur le compteur suivant a relever. */
     apresReleve(empId);

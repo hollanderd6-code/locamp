@@ -2,7 +2,7 @@ const express = require('express');
 const { supabase } = require('../lib/supabase');
 const { writeAudit } = require('../lib/audit');
 const { signedUrl } = require('../lib/storage');
-const { runFacturationMensuelle, runFacturationResident, emettreFacture, creerFacture, genererPdfFacture, envoyerFactureEmail, currentPeriode, facturationDepuisTarif, compositionFoyer, taxeSejourResident } = require('../lib/facturation');
+const { runFacturationMensuelle, runFacturationResident, emettreFacture, creerFacture, genererPdfFacture, envoyerFactureEmail, currentPeriode, ajouterPrestationsAuBrouillon, facturationDepuisTarif, compositionFoyer, taxeSejourResident } = require('../lib/facturation');
 const { auth, campingScope, requireRole } = require('../middleware/auth');
 
 const router = express.Router();
@@ -449,37 +449,8 @@ router.post('/:id/prestations', requireRole('admin', 'gestionnaire'), async (req
     if (prestas.some((p) => p.type === 'caution')) return res.status(400).json({ error: 'Les cautions ne se facturent pas — retire-les de la sélection' });
     if (prestas.some((p) => p.statut !== 'en_cours')) return res.status(409).json({ error: 'Certaines prestations sont déjà facturées ou annulées' });
 
-    // Chaque prestation -> ligne. Le montant TTC stocké est la source de vérité :
-    // on en redéduit le PU TTC pour que computeTotals redérive le HT sans dérive d'arrondi.
-    const nouvelles = prestas.map((p) => {
-      const q = Number(p.quantite || 1);
-      const ttc = Number(p.montant_ttc);
-      const l = {
-        designation: p.designation, quantite: q, taux_tva: Number(p.taux_tva || 0),
-        date_debut: p.date_debut || null, date_fin: p.date_fin || null,
-      };
-      if (Number.isFinite(ttc) && ttc > 0) l.pu_ttc = Math.round((ttc / q) * 10000) / 10000;
-      else l.pu_ht = Number(p.pu_ht || 0);
-      return l;
-    });
+    const data = await ajouterPrestationsAuBrouillon(req.activeCampingId, f, prestas);
 
-    const { computeTotals } = require('../lib/facturation');
-    const r2 = (n) => Math.round(Number(n || 0) * 100) / 100;
-    const tNew = computeTotals(nouvelles);   // ne recalcule QUE les lignes ajoutées
-    const lignes = [...(f.lignes || []), ...tNew.lignes];
-    const total_ht = r2(Number(f.total_ht) + tNew.total_ht);
-    const total_tva = r2(Number(f.total_tva) + tNew.total_tva);
-    const total_ttc = r2(Number(f.total_ttc) + tNew.total_ttc);
-
-    const { data, error } = await supabase.from('factures').update({ lignes, total_ht, total_tva, total_ttc })
-      .eq('camping_id', req.activeCampingId).eq('id', f.id).select().single();
-    if (error) throw error;
-
-    // rattache les prestations au brouillon (libérées s'il est supprimé)
-    await supabase.from('prestations').update({ statut: 'facturee', facture_id: f.id, updated_at: new Date().toISOString() })
-      .eq('camping_id', req.activeCampingId).in('id', ids);
-
-    await genererPdfFacture(req.activeCampingId, data).catch(() => {});
     await writeAudit(req, { action: 'update', entite: 'factures', entite_id: data.id,
       apres: { total_ttc: data.total_ttc, prestations_ajoutees: ids } });
     res.json({ facture: data, prestations_ajoutees: ids.length });

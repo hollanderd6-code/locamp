@@ -36,11 +36,22 @@ function makeSupabaseMock(store, { version = 1 } = {}) {
       single() { return Promise.resolve({ data: rows[0] || null, error: null }); },
       then(res) { return Promise.resolve({ data: rows, error: null }).then(res); },
       update(patch) {
+        // Filtres chaînables (.eq().eq()…), appliqués à l'exécution ; .select().single() renvoie la ligne modifiée.
         const targets = rows;
-        return {
-          eq(k, v) { (store[table] || []).filter((r) => r[k] === v && targets.includes(r)).forEach((r) => Object.assign(r, patch)); return { then: (res) => Promise.resolve({ data: null, error: null }).then(res) }; },
-          in(k, vals) { (store[table] || []).filter((r) => vals.includes(r[k]) && targets.includes(r)).forEach((r) => Object.assign(r, patch)); return { then: (res) => Promise.resolve({ data: null, error: null }).then(res) }; },
+        const filtres = [];
+        const run = () => {
+          const hit = (store[table] || []).filter((r) => targets.includes(r) && filtres.every((f) => f(r)));
+          hit.forEach((r) => Object.assign(r, patch));
+          return hit;
         };
+        const u = {
+          eq(k, v) { filtres.push((r) => r[k] === v); return u; },
+          in(k, vals) { filtres.push((r) => vals.includes(r[k])); return u; },
+          select() { return u; },
+          single() { const hit = run(); return Promise.resolve({ data: hit[0] || null, error: null }); },
+          then(res) { run(); return Promise.resolve({ data: null, error: null }).then(res); },
+        };
+        return u;
       },
     };
     return api;

@@ -88,6 +88,9 @@ function computeTotals(lignes) {
       // (loyer, lignes récurrentes, taxe de séjour) : distingue la facture
       // du mois d'une facture manuelle portant la même période.
       ...(l.origine === 'periodique' ? { origine: 'periodique' } : {}),
+      // Ligne reprise d'une prestation (charge de compteur, vente…) : permet de
+      // la retirer du brouillon si le relevé est corrigé ou supprimé.
+      ...(l.prestation_id ? { prestation_id: l.prestation_id } : {}),
     };
   });
   ht = Math.round(ht * 100) / 100;
@@ -609,18 +612,7 @@ async function runFacturationResident(campingId, residentId, periode) {
     .select('id,type,designation,quantite,pu_ht,taux_tva,montant_ttc,date_debut,date_fin')
     .eq('camping_id', campingId).eq('resident_id', residentId)
     .neq('type', 'caution').neq('statut', 'facturee').neq('statut', 'annulee');
-  for (const p of (prestas || [])) {
-    const q = Number(p.quantite || 1);
-    const ttc = Number(p.montant_ttc);
-    const ligne = {
-      designation: p.designation,
-      quantite: q, taux_tva: Number(p.taux_tva || 0),
-      date_debut: p.date_debut || null, date_fin: p.date_fin || null,
-    };
-    if (Number.isFinite(ttc) && ttc > 0) ligne.pu_ttc = Math.round((ttc / q) * 10000) / 10000;
-    else ligne.pu_ht = Number(p.pu_ht || 0);
-    lignes.push(ligne);
-  }
+  for (const p of (prestas || [])) lignes.push(lignePrestation(p));
 
   if (!lignes.length) return { error: 'Rien à facturer pour cette période.', code: 400 };
 
@@ -638,6 +630,79 @@ async function runFacturationResident(campingId, residentId, periode) {
   }
 
   return { facture, prestations: ids.length };
+}
+
+// Ligne de facture issue d'une prestation. Le montant TTC stocké est la source de
+// vérité : on en redéduit le PU TTC (pas de dérive d'arrondi, pas de ligne à 0 €).
+function lignePrestation(p) {
+  const q = Number(p.quantite || 1);
+  const ttc = Number(p.montant_ttc);
+  const l = {
+    designation: p.designation, quantite: q, taux_tva: Number(p.taux_tva || 0),
+    date_debut: p.date_debut || null, date_fin: p.date_fin || null, prestation_id: p.id,
+  };
+  if (Number.isFinite(ttc) && ttc > 0) l.pu_ttc = Math.round((ttc / q) * 10000) / 10000;
+  else l.pu_ht = Number(p.pu_ht || 0);
+  return l;
+}
+
+const r2 = (n) => Math.round(Number(n || 0) * 100) / 100;
+
+// Ajoute des prestations EN COURS à un brouillon. Additif : les lignes déjà
+// présentes gardent leurs montants stockés ; seules les nouvelles sont calculées.
+async function ajouterPrestationsAuBrouillon(campingId, f, prestas) {
+  const tNew = computeTotals(prestas.map(lignePrestation));
+  const maj = {
+    lignes: [...(f.lignes || []), ...tNew.lignes],
+    total_ht: r2(Number(f.total_ht) + tNew.total_ht),
+    total_tva: r2(Number(f.total_tva) + tNew.total_tva),
+    total_ttc: r2(Number(f.total_ttc) + tNew.total_ttc),
+  };
+  const { data, error } = await supabase.from('factures').update(maj)
+    .eq('camping_id', campingId).eq('id', f.id).eq('statut', 'brouillon').select().single();
+  if (error) throw error;
+  // rattache les prestations au brouillon (libérées s'il est supprimé)
+  await supabase.from('prestations').update({ statut: 'facturee', facture_id: f.id, updated_at: new Date().toISOString() })
+    .eq('camping_id', campingId).in('id', prestas.map((p) => p.id));
+  await genererPdfFacture(campingId, data).catch((e) => console.error('[pdf brouillon]', e.message));
+  return data;
+}
+
+// Dernier brouillon du résident (null s'il n'en a pas).
+async function brouillonDuResident(campingId, residentId) {
+  if (!residentId) return null;
+  const { data } = await supabase.from('factures').select('id,statut,resident_id,lignes,total_ht,total_tva,total_ttc')
+    .eq('camping_id', campingId).eq('resident_id', residentId).eq('statut', 'brouillon')
+    .order('created_at', { ascending: false }).limit(1);
+  return (data && data[0]) || null;
+}
+
+// Retire une charge du brouillon qui la porte, pour pouvoir la recalculer ou la
+// supprimer. Renvoie l'id du brouillon, ou null si la charge n'est sur aucun
+// brouillon (ou que sa ligne n'y est plus repérable : brouillon retouché à la main).
+async function retirerPrestationDuBrouillon(campingId, prestationId) {
+  if (!prestationId) return null;
+  const { data: p } = await supabase.from('prestations').select('id,statut,facture_id')
+    .eq('camping_id', campingId).eq('id', prestationId).maybeSingle();
+  if (!p || p.statut !== 'facturee' || !p.facture_id) return null;
+  const { data: f } = await supabase.from('factures').select('id,statut,lignes,total_ht,total_tva,total_ttc')
+    .eq('camping_id', campingId).eq('id', p.facture_id).maybeSingle();
+  if (!f || f.statut !== 'brouillon') return null;
+  const lignes = f.lignes || [];
+  const retirees = lignes.filter((l) => l.prestation_id === prestationId);
+  if (!retirees.length) return null;
+  const tOld = computeTotals(retirees);
+  const { data, error } = await supabase.from('factures').update({
+    lignes: lignes.filter((l) => l.prestation_id !== prestationId),
+    total_ht: r2(Number(f.total_ht) - tOld.total_ht),
+    total_tva: r2(Number(f.total_tva) - tOld.total_tva),
+    total_ttc: r2(Number(f.total_ttc) - tOld.total_ttc),
+  }).eq('camping_id', campingId).eq('id', f.id).eq('statut', 'brouillon').select().single();
+  if (error) throw error;
+  await supabase.from('prestations').update({ statut: 'en_cours', facture_id: null, updated_at: new Date().toISOString() })
+    .eq('camping_id', campingId).eq('id', prestationId);
+  await genererPdfFacture(campingId, data).catch((e) => console.error('[pdf brouillon]', e.message));
+  return f.id;
 }
 
 // Facturation mensuelle d'un camping pour une période.
@@ -693,4 +758,4 @@ async function runFacturationMensuelle(campingId, periode) {
   return res;
 }
 
-module.exports = { estFactureDePeriode, runFacturationMensuelle, runFacturationResident, emettreFacture, creerFacture, buildLignes, computeTotals, htDepuisTtc, resoudreFacturation, facturationDepuisTarif, compositionFoyer, taxeSejourResident, genererPdfFacture, genererProformaPdf, envoyerFactureEmail, currentPeriode };
+module.exports = { estFactureDePeriode, runFacturationMensuelle, runFacturationResident, emettreFacture, creerFacture, buildLignes, computeTotals, htDepuisTtc, resoudreFacturation, facturationDepuisTarif, compositionFoyer, taxeSejourResident, genererPdfFacture, genererProformaPdf, envoyerFactureEmail, currentPeriode, lignePrestation, ajouterPrestationsAuBrouillon, brouillonDuResident, retirerPrestationDuBrouillon };
