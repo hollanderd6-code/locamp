@@ -165,3 +165,23 @@ test('taxe de séjour : nuits saisies pour le mois (absence)', () => {
 test('taxe de séjour : 0 nuit, pas de ligne', () => {
   assert.equal(ligneTaxe({ adultes: 2, nuits: { '2027-01': 0 } }), undefined);
 });
+
+// --- Forfait annuel (tarif particulier) ---
+const ANNUEL = { periodicite: 'annuel', mois_annuel: 1, loyer_mensuel: 4200, loyer_tva: 10,
+  lignes: [{ designation: 'Redevance ordures ménagères', pu_ttc: 210, taux_tva: 10 }] };
+
+test('forfait annuel : facturé le mois choisi, pour l\'année, taxe de séjour comprise', () => {
+  const l = buildLignes(null, { foyer: { adultes: 2 }, facturation: ANNUEL }, '2027-01', { taxe_sejour: { actif: true, tarif_nuit_personne: 0.5 } });
+  const t = computeTotals(l);
+  assert.equal(t.total_ttc, 4200 + 210 + 365);   // taxe : 0,50 × 2 × 365
+  assert.match(l[0].designation, /Forfait annuel — janvier 2027 à décembre 2027/);
+});
+
+test('forfait annuel : rien les autres mois', () => {
+  assert.deepEqual(buildLignes(null, { foyer: {}, facturation: ANNUEL }, '2027-02', { taxe_sejour: { actif: true, tarif_nuit_personne: 0.5 } }), []);
+});
+
+test('forfait annuel : prioritaire sur le tarif du camping', () => {
+  const r = { emplacement_id: 'e1', foyer: {}, facturation: ANNUEL };
+  assert.equal(resoudreFacturation(r, { meta: {} }, { tarif_mensuel: TARIF }).periodicite, 'annuel');
+});

@@ -328,11 +328,13 @@ router.put('/config/:resident_id', requireRole('admin', 'gestionnaire'), async (
       prorata: l.prorata === true,
     })).filter((l) => l.designation && l.pu_ttc !== 0);
 
+    const annuel = b.periodicite === 'annuel';
     const facturation = {
       loyer_mensuel: Math.round(Number(b.loyer_mensuel || 0) * 100) / 100,
       loyer_tva: Number(b.loyer_tva || 0),
       loyer_prorata: b.loyer_prorata !== false,
       lignes,
+      ...(annuel ? { periodicite: 'annuel', mois_annuel: Math.min(12, Math.max(1, Math.floor(Number(b.mois_annuel)) || 1)) } : {}),
     };
 
     const { data, error } = await supabase.from('residents').update({ facturation })

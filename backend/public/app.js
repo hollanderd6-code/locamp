@@ -2549,7 +2549,9 @@ async function vueFicheClient(id) {
             <h2 style="margin:0">Facturation récurrente</h2>
             <p class="muted" style="margin:2px 0 0;font-size:12.5px">${parTarifCamping
               ? 'Tarif du camping, selon le foyer (Réglages › Tarif du camping). « Configurer » donne à ce résident un tarif particulier.'
-              : 'Le « montant type » facturé chaque mois. Modifiable à tout moment (révision de tarif).'}</p>
+              : fact.periodicite === 'annuel'
+                ? `<strong>Forfait annuel</strong>, facturé une fois par an en ${['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'][(Number(fact.mois_annuel) || 1) - 1]} (montants pour l'année).`
+                : 'Tarif particulier de ce résident, facturé chaque mois. Modifiable à tout moment (révision de tarif).'}</p>
           </div>
           <button class="btn btn-ghost btn-sm" data-act="formFacturation" data-a1="${id}">Configurer</button>
         </div>
@@ -2557,11 +2559,11 @@ async function vueFicheClient(id) {
           <table style="margin-top:12px"><thead><tr><th>Désignation</th><th class="right">Qté</th><th class="right">PU TTC</th><th class="right">TVA</th><th>Prorata</th></tr></thead>
           <tbody>
             ${Number(fact.loyer_mensuel || 0) > 0 ? `<tr>
-              <td data-l="Désignation"><strong>Loyer emplacement</strong></td>
+              <td data-l="Désignation"><strong>${fact.periodicite === 'annuel' ? 'Forfait annuel' : 'Loyer emplacement'}</strong></td>
               <td class="right" data-l="Qté">1</td>
               <td class="right" data-l="PU TTC"><strong>${eur(fact.loyer_mensuel)}</strong></td>
               <td class="right" data-l="TVA">${Number(fact.loyer_tva || 0)} %</td>
-              <td data-l="Prorata">${fact.loyer_prorata === false ? '<span class="muted">fixe</span>' : '<span class="badge emise">au prorata</span>'}</td>
+              <td data-l="Prorata">${fact.loyer_prorata === false || fact.periodicite === 'annuel' ? '<span class="muted">fixe</span>' : '<span class="badge emise">au prorata</span>'}</td>
             </tr>` : ''}
             ${factLignes.map((l) => `
             <tr>
@@ -2921,8 +2923,13 @@ window.encaisserClient = async (id) => {
 };
 /* --- Facturation récurrente : loyer + lignes du "montant type" (sur le RÉSIDENT) --- */
 window.formFacturation = async (residentId) => {
-  const { facturation } = await api('/api/factures/config/' + residentId).catch(() => ({ facturation: {} }));
-  const f = facturation || {};
+  const cfg = await api('/api/factures/config/' + residentId).catch(() => ({ facturation: {} }));
+  // Sans tarif propre, on part du tarif du camping de ce résident : il n'y a
+  // plus qu'à ajuster le montant.
+  const depuisCamping = cfg.source === 'camping';
+  const f = (depuisCamping ? cfg.effective : cfg.facturation) || {};
+  const annuel = f.periodicite === 'annuel';
+  const MOIS_NOMS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
   const ligne = (l = {}) => `
     <div class="rec-ligne" style="display:flex;gap:6px;margin-bottom:8px;align-items:center;flex-wrap:wrap">
       <input name="designation" placeholder="Désignation (ex : Forfait Confort)" value="${esc(l.designation || '')}" style="flex:1;min-width:160px">
@@ -2934,27 +2941,45 @@ window.formFacturation = async (residentId) => {
       <button type="button" class="btn btn-ghost btn-sm" data-act="retirerLigne">✕</button>
     </div>`;
   openDrawer(`
-    <h2>Facturation récurrente</h2>
-    <p class="muted" style="margin-top:4px">Ce qui est facturé chaque mois à ce résident. Indépendant du contrat :
+    <h2>Tarif particulier</h2>
+    <p class="muted" style="margin-top:4px">Ce qui est facturé à ce résident, à la place du tarif du camping. Indépendant du contrat :
       vous pouvez réviser les tarifs ici sans refaire le contrat signé.</p>
+    ${depuisCamping ? '<p class="muted" style="margin-top:6px"><strong>Prérempli avec le tarif du camping de ce résident</strong> : ajustez, puis enregistrez.</p>' : ''}
 
     <form id="f-fact" style="margin-top:16px">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">
+        <label style="flex:1;min-width:160px">Facturé<select name="periodicite">
+          <option value="mensuel"${annuel ? '' : ' selected'}>Chaque mois</option>
+          <option value="annuel"${annuel ? ' selected' : ''}>Une fois par an (forfait annuel)</option></select></label>
+        <label id="fact-mois" style="flex:1;min-width:160px${annuel ? '' : ';display:none'}">Mois de facturation<select name="mois_annuel">
+          ${MOIS_NOMS.map((n, i) => `<option value="${i + 1}"${Number(f.mois_annuel || 1) === i + 1 ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
+      </div>
+      <p id="fact-aide-annuel" class="muted" style="margin:-4px 0 14px;font-size:12.5px${annuel ? '' : ';display:none'}">
+        Une seule facture par an, ce mois-là, pour les 12 mois qui suivent (taxe de séjour de l'année comprise). Les autres mois : rien.</p>
       <div style="background:#FBF9F4;border:1px solid var(--hairline);border-radius:11px;padding:14px;margin-bottom:16px">
-        <div style="font-size:13px;font-weight:600;color:var(--encre);margin-bottom:10px">Loyer emplacement</div>
+        <div id="fact-titre-loyer" style="font-size:13px;font-weight:600;color:var(--encre);margin-bottom:10px">${annuel ? 'Forfait annuel' : 'Loyer emplacement'}</div>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-          <input name="loyer_mensuel" type="number" step="0.01" placeholder="Montant TTC / mois" value="${f.loyer_mensuel != null ? f.loyer_mensuel : ''}" style="flex:1;min-width:140px">
+          <input name="loyer_mensuel" type="number" step="0.01" placeholder="${annuel ? 'Montant TTC / an' : 'Montant TTC / mois'}" value="${f.loyer_mensuel != null ? f.loyer_mensuel : ''}" style="flex:1;min-width:140px">
           <input name="loyer_tva" type="number" step="0.1" placeholder="TVA %" value="${f.loyer_tva != null ? f.loyer_tva : ''}" style="width:86px">
           <label style="display:flex;align-items:center;gap:5px;font-size:12px;text-transform:none;letter-spacing:0;font-weight:500">
             <input name="loyer_prorata" type="checkbox" ${f.loyer_prorata === false ? '' : 'checked'} style="width:16px;height:16px"> prorata</label>
         </div>
       </div>
 
-      <div style="font-size:13px;font-weight:600;color:var(--encre);margin-bottom:8px">Lignes récurrentes</div>
+      <div id="fact-titre-lignes" style="font-size:13px;font-weight:600;color:var(--encre);margin-bottom:8px">${annuel ? 'Autres lignes (montants pour l\u2019année)' : 'Lignes récurrentes'}</div>
       <div id="rec-lignes">${(f.lignes || []).map(ligne).join('') || ligne()}</div>
       <button type="button" class="btn btn-ghost btn-sm" id="rec-add">+ Ajouter une ligne</button>
       <div style="margin-top:16px"><button class="btn btn-primary btn-block">Enregistrer</button></div>
     </form>`);
   $('#rec-add').addEventListener('click', () => $('#rec-lignes').insertAdjacentHTML('beforeend', ligne()));
+  $('#f-fact [name=periodicite]').addEventListener('change', (e) => {
+    const an = e.target.value === 'annuel';
+    $('#fact-mois').style.display = an ? '' : 'none';
+    $('#fact-aide-annuel').style.display = an ? '' : 'none';
+    $('#fact-titre-loyer').textContent = an ? 'Forfait annuel' : 'Loyer emplacement';
+    $('#fact-titre-lignes').textContent = an ? 'Autres lignes (montants pour l\u2019année)' : 'Lignes récurrentes';
+    $('#f-fact [name=loyer_mensuel]').placeholder = an ? 'Montant TTC / an' : 'Montant TTC / mois';
+  });
   $('#f-fact').addEventListener('submit', async (e) => {
     e.preventDefault();
     const fd = new FormData(e.target);
@@ -2971,6 +2996,8 @@ window.formFacturation = async (residentId) => {
         loyer_tva: Number(fd.get('loyer_tva') || 0),
         loyer_prorata: !!e.target.querySelector('[name=loyer_prorata]').checked,
         lignes,
+        periodicite: fd.get('periodicite'),
+        mois_annuel: Number(fd.get('mois_annuel') || 1),
       } });
       closeDrawer(); toast('Facturation enregistrée'); route();
     } catch (err) { toast(err.message, true); }
