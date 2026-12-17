@@ -305,7 +305,18 @@ router.get('/config/:resident_id', async (req, res) => {
       const f = facturationDepuisTarif(camp?.parametres?.tarif_mensuel, { ...data, foyer: r?.foyer });
       if (f) { effective = f; source = 'camping'; }
     }
-    res.json({ facturation: own, effective, source, modele });
+    // Taxe de séjour (affichage) : tarif du camping × adultes du foyer.
+    let taxe = null;
+    {
+      const { data: camp } = await supabase.from('campings').select('parametres').eq('id', req.activeCampingId).maybeSingle();
+      const ts = camp?.parametres?.taxe_sejour;
+      if (ts && ts.actif && Number(ts.tarif_nuit_personne) > 0) {
+        const { data: r } = await supabase.from('residents').select('foyer').eq('id', data.id).maybeSingle();
+        const { personnes } = taxeSejourResident({ foyer: r?.foyer }, currentPeriode(), 30);
+        taxe = { tarif: Number(ts.tarif_nuit_personne), personnes };
+      }
+    }
+    res.json({ facturation: own, effective, source, modele, taxe });
   } catch (e) {
     console.error('[factures:config-get]', e.message);
     res.status(500).json({ error: 'Erreur serveur — la migration db/18_facturation_resident.sql a-t-elle été exécutée ?' });
@@ -485,10 +496,18 @@ router.delete('/:id', requireRole('admin', 'gestionnaire'), async (req, res) => 
       return res.status(409).json({ error: 'Seul un brouillon peut être supprimé. Une facture émise s\'annule par un avoir.' });
     }
     // libère les prestations rattachées au brouillon -> redeviennent facturables (en_cours)
-    await supabase.from('prestations').update({ statut: 'en_cours', facture_id: null })
+    const { error: errP } = await supabase.from('prestations').update({ statut: 'en_cours', facture_id: null })
       .eq('camping_id', req.activeCampingId).eq('facture_id', f.id);
-    await supabase.from('factures').delete()
-      .eq('camping_id', req.activeCampingId).eq('id', f.id);
+    if (errP) throw errP;
+    // Une erreur de la base ne doit plus passer pour un succès : le brouillon
+    // restait affiché après « Brouillon supprimé ».
+    const { data: supprimes, error: errD } = await supabase.from('factures').delete()
+      .eq('camping_id', req.activeCampingId).eq('id', f.id).select('id');
+    if (errD) {
+      console.error('[factures:delete]', errD.code, errD.message, errD.details || '');
+      return res.status(409).json({ error: 'Suppression refusée par la base : ' + (errD.message || errD.code) });
+    }
+    if (!supprimes || !supprimes.length) return res.status(409).json({ error: 'Le brouillon n\'a pas pu être supprimé. Rechargez la page et réessayez.' });
     await writeAudit(req, { action: 'delete', entite: 'factures', entite_id: f.id, avant: { numero: f.numero } });
     res.json({ ok: true });
   } catch (e) { console.error('[factures:delete]', e.message); res.status(500).json({ error: 'Erreur serveur' }); }
