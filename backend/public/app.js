@@ -6495,7 +6495,14 @@ async function vueParametres() {
         <label class="full">Pénalités de retard<input name="penalites" value="${esc(fp.penalites || '')}"
           placeholder="Laisser vide : texte adapté automatiquement (particulier ou professionnel)"></label>
         <label class="full">Mentions légales de la société<input name="mentions_societe" value="${esc(fp.mentions_societe || '')}"
-          placeholder="SARL au capital de 10 000 € — RCS Pontoise 504 537 713"></label>
+          placeholder="SAS au capital de 200 000 € · RCS Pontoise 504 537 713"></label>
+        <label>Code NAF / APE<input name="code_naf" value="${esc(fp.code_naf || '')}" placeholder="5530Z"></label>
+        <label>Régime de TVA<select name="regime_tva" style="padding-right:34px">${[
+          ['', '— ne pas afficher —'],
+          ['TVA acquittée sur les encaissements', 'TVA sur les encaissements (cas général des services)'],
+          ['Option pour le paiement de la TVA d\u2019après les débits', 'TVA sur les débits (sur option)'],
+          ['TVA non applicable, art. 293 B du CGI', 'Franchise en base (pas de TVA)'],
+        ].map(([v, l]) => `<option value="${esc(v)}"${(fp.regime_tva || '') === v ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
         <label class="full">Mentions libres (bas de facture)<input name="mentions_libres" value="${esc(fp.mentions_libres || '')}"></label>
         <label>Titulaire du compte<input name="rib_titulaire" value="${esc((fp.rib || {}).titulaire || '')}"></label>
         <label>IBAN<input name="rib_iban" value="${esc((fp.rib || {}).iban || '')}" placeholder="FR76 …"></label>
@@ -6643,6 +6650,8 @@ async function vueParametres() {
       mention_tva: f.mention_tva,
       penalites: f.penalites,
       mentions_societe: f.mentions_societe,
+      code_naf: (f.code_naf || '').trim().toUpperCase(),
+      regime_tva: f.regime_tva || '',
       mentions_libres: f.mentions_libres,
       rib: { titulaire: f.rib_titulaire, iban: f.rib_iban, bic: f.rib_bic },
       message_email: f.message_email,

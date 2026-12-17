@@ -279,6 +279,37 @@ function periodeLisible(p) {
   return m ? `${MOIS_FR[Number(m[2]) - 1]} ${m[1]}` : String(p || '');
 }
 
+// SIRET lisible : 504 537 713 00035 (un SIREN à 9 chiffres reste tel quel).
+function fmtSiret(s) {
+  const d = String(s || '').replace(/\s+/g, '');
+  if (/^\d{14}$/.test(d)) return `${d.slice(0, 3)} ${d.slice(3, 6)} ${d.slice(6, 9)} ${d.slice(9)}`;
+  if (/^\d{9}$/.test(d)) return `${d.slice(0, 3)} ${d.slice(3, 6)} ${d.slice(6)}`;
+  return String(s || '');
+}
+
+// N° d'une proforma : repère pour le client, hors numérotation des factures.
+// PRO-AAAAMM-<emplacement> pour un brouillon de période, sinon PRO-AAAAMMJJ.
+function refProforma(facture = {}, resident = {}) {
+  if (facture.numero) return facture.numero;
+  const base = facture.periode ? String(facture.periode).replace('-', '').slice(0, 6)
+    : String(facture.date_emission || new Date().toISOString()).slice(0, 10).replace(/-/g, '');
+  const emp = resident.emplacement ? '-' + String(resident.emplacement).replace(/\s+/g, '') : '';
+  return `PRO-${base}${emp}`;
+}
+
+// Lignes du pied de page : identité, puis mentions légales de la société
+// (forme, capital, RCS, SIRET, TVA intracommunautaire, code NAF, régime de TVA).
+function piedLegal(camping = {}, params = {}) {
+  const adresse = camping.adresse && !/france/i.test(camping.adresse) ? `${camping.adresse}, France` : camping.adresse;
+  const l1 = [camping.raison_sociale || camping.nom, adresse].filter(Boolean).join('  ·  ');
+  const l2 = [String(params.mentions_societe || '').trim(),
+    camping.siret ? 'SIRET ' + fmtSiret(camping.siret) : null,
+    camping.tva ? 'TVA intracom. ' + camping.tva : null].filter(Boolean).join('  ·  ');
+  const l3 = [params.code_naf ? 'Code NAF ' + String(params.code_naf).trim() : null,
+    params.regime_tva ? String(params.regime_tva).trim() : null].filter(Boolean).join('  ·  ');
+  return [l1, l2, l3].filter(Boolean);
+}
+
 function buildFacturePdf({ camping = {}, resident = {}, facture = {} }) {
   return new Promise((resolve, reject) => {
     try {
@@ -338,7 +369,7 @@ function buildFacturePdf({ camping = {}, resident = {}, facture = {} }) {
       doc.font('Helvetica').fontSize(8.5).fillColor(GRIS);
       [camping.adresse,
         [camping.telephone, camping.email].filter(Boolean).join('   ·   '),
-        [camping.siret ? 'SIRET ' + camping.siret : null, camping.tva ? 'TVA ' + camping.tva : null].filter(Boolean).join('   ·   ')]
+        [camping.siret ? 'SIRET ' + fmtSiret(camping.siret) : null, camping.tva ? 'TVA ' + camping.tva : null].filter(Boolean).join('   ·   ')]
         .filter(Boolean)
         .forEach((t) => { doc.text(t, L, ey, { width: 260 }); ey = doc.y + 1.5; });
 
@@ -346,7 +377,7 @@ function buildFacturePdf({ camping = {}, resident = {}, facture = {} }) {
       doc.fillColor(VERT).font('Helvetica-Bold').fontSize(28)
         .text(isProforma ? 'PROFORMA' : (isAvoir ? 'AVOIR' : 'FACTURE'), 320, headerY - 2, { width: R - 320, align: 'right', characterSpacing: 1 });
       const metas = [];
-      if (!isProforma) metas.push(['N°', facture.numero || '—']); else metas.push(['Réf.', 'Non comptable']);
+      metas.push(['N°', isProforma ? refProforma(facture, resident) : (facture.numero || '—')]);
       metas.push(['Date', fmtDate(facture.date_emission)]);
       if (facture.periode) metas.push(['Période', periodeLisible(facture.periode)]);
       // Nature de l'opération (mention de la réforme de la facturation électronique) :
@@ -400,7 +431,7 @@ function buildFacturePdf({ camping = {}, resident = {}, facture = {} }) {
       const amX = L + clientW + 14, amW = R - amX;
       doc.roundedRect(amX, clientY, amW, hClient, 8).fill(VERT);
       doc.fillColor(BLANC_VERT).font('Helvetica-Bold').fontSize(8)
-        .text(isProforma ? 'MONTANT ESTIMÉ TTC' : (isAvoir ? 'MONTANT DE L’AVOIR' : 'MONTANT À RÉGLER'), amX + 16, clientY + 14, { width: amW - 32, characterSpacing: 0.8 });
+        .text(isProforma ? 'MONTANT TTC' : (isAvoir ? 'MONTANT DE L’AVOIR' : 'MONTANT À RÉGLER'), amX + 16, clientY + 14, { width: amW - 32, characterSpacing: 0.8 });
       doc.fillColor('#FFFFFF').font('Helvetica-Bold').fontSize(22)
         .text(fmtEur(facture.total_ttc), amX + 16, clientY + 32, { width: amW - 32 });
       const sousMontant = ech && !isProforma && !isAvoir ? 'avant le ' + ech
@@ -538,33 +569,50 @@ function buildFacturePdf({ camping = {}, resident = {}, facture = {} }) {
         }
       }
 
-      // ===== Mentions =====
-      doc.fillColor(GRIS).font('Helvetica').fontSize(8);
-      if (isProforma) { doc.text('Proforma établie à titre indicatif — ne vaut pas facture et n\u2019ouvre aucun droit à déduction de TVA.', L, y, { width: W }); y = doc.y + 2; }
-      if (Number(facture.total_tva || 0) === 0 && params.mention_tva) { doc.text(params.mention_tva, L, y, { width: W }); y = doc.y + 2; }
-      doc.text(`Conditions de règlement : ${params.conditions_reglement || 'À réception de facture.'}${ech && !isProforma && !isAvoir ? '  ·  Échéance : ' + ech : ''}`, L, y, { width: W });
+      // ===== Pied de page (préparé d'abord : sa hauteur fixe le bas de la zone utile) =====
+      const footLignes = piedLegal(camping, params);
+      const footH = 14 + footLignes.length * 10;
+      const basUtile = doc.page.height - footH - 14;
+
+      // ===== Mentions, mentions libres et RIB : regroupés en bas de la dernière page =====
+      const mentions = [];
+      if (isProforma) mentions.push('Proforma établie à titre indicatif — ne vaut pas facture et n’ouvre aucun droit à déduction de TVA.');
+      if (Number(facture.total_tva || 0) === 0 && params.mention_tva) mentions.push(params.mention_tva);
+      mentions.push(`Conditions de règlement : ${params.conditions_reglement || 'À réception de facture.'}${ech && !isProforma && !isAvoir ? '  ·  Échéance : ' + ech : ''}`);
       /* L'indemnite forfaitaire de 40 EUR ne vaut qu'entre professionnels
          (art. L441-10 du code de commerce) : l'annoncer a un particulier est
          trompeur. Un texte saisi dans les reglages l'emporte toujours. */
       if (!isProforma && !isAvoir) {
-        doc.text(params.penalites || (pro
-          ? 'Pénalités de retard : taux d\u2019intérêt appliqué par la BCE à son opération de refinancement la plus récente, majoré de 10 points. Indemnité forfaitaire pour frais de recouvrement : 40 € (art. L441-10 du code de commerce). Pas d\u2019escompte pour paiement anticipé.'
-          : 'En cas de retard de paiement, des intérêts au taux légal pourront être appliqués.'), L, doc.y + 2, { width: W });
+        mentions.push(params.penalites || (pro
+          ? 'Pénalités de retard : taux d’intérêt appliqué par la BCE à son opération de refinancement la plus récente, majoré de 10 points. Indemnité forfaitaire pour frais de recouvrement : 40 € (art. L441-10 du code de commerce). Pas d’escompte pour paiement anticipé.'
+          : 'En cas de retard de paiement, des intérêts au taux légal pourront être appliqués.'));
       }
-      if (isAvoir && facture.avoir_de) doc.text('Avoir émis en correction d\u2019une facture antérieure.', L, doc.y + 2, { width: W });
+      if (isAvoir && facture.avoir_de) mentions.push('Avoir émis en correction d’une facture antérieure.');
+      const libres = params.mentions_libres && String(params.mentions_libres).trim() ? String(params.mentions_libres).trim() : '';
+      const rib = params.rib || {};
+      const hasRib = !isProforma && !isAvoir && (rib.iban || rib.bic || rib.titulaire);
+      const ribH = hasRib ? 42 + (rib.titulaire ? 13 : 0) + (rib.iban ? 13 : 0) + (rib.bic ? 13 : 0) : 0;
+
+      doc.font('Helvetica').fontSize(8);
+      let hBloc = 0;
+      mentions.forEach((m) => { hBloc += doc.heightOfString(m, { width: W }) + 2; });
+      if (libres) { doc.fontSize(8.5); hBloc += 8 + doc.heightOfString(libres, { width: W }); }
+      if (hasRib) hBloc += 12 + ribH;
+      // En bas de page s'il y a la place sous le total ; sinon à la suite (nouvelle page si besoin).
+      if (y + hBloc <= basUtile) y = basUtile - hBloc;
+      else if (y + Math.min(hBloc, 200) > basUtile) { doc.addPage(); y = 50; }
+
+      doc.fillColor(GRIS).font('Helvetica').fontSize(8);
+      mentions.forEach((m) => { doc.text(m, L, y, { width: W }); y = doc.y + 2; });
 
       // ===== Mentions libres (paramétrables) =====
-      if (params.mentions_libres && String(params.mentions_libres).trim()) {
-        y = doc.y + 8;
-        doc.fillColor('#555').font('Helvetica').fontSize(8.5).text(String(params.mentions_libres).trim(), L, y, { width: W });
+      if (libres) {
+        doc.fillColor('#555').font('Helvetica').fontSize(8.5).text(libres, L, y + 6, { width: W });
       }
 
       // ===== Coordonnées bancaires (RIB) — factures uniquement =====
-      const rib = params.rib || {};
-      const hasRib = !isProforma && !isAvoir && (rib.iban || rib.bic || rib.titulaire);
       if (hasRib) {
         const ribY = doc.y + 12;
-        const ribH = 42 + (rib.titulaire ? 13 : 0) + (rib.iban ? 13 : 0) + (rib.bic ? 13 : 0);
         doc.roundedRect(L, ribY, W, ribH, 8).fill(MENTHE);
         doc.fillColor(VERT).font('Helvetica-Bold').fontSize(8)
           .text('COORDONNÉES BANCAIRES', L + 16, ribY + 10, { characterSpacing: 0.6 });
@@ -579,20 +627,21 @@ function buildFacturePdf({ camping = {}, resident = {}, facture = {} }) {
         if (rib.iban) ribLine('IBAN', String(rib.iban).replace(/\s+/g, ' ').toUpperCase());
         if (rib.bic) ribLine('BIC', String(rib.bic).replace(/\s+/g, '').toUpperCase());
         doc.fillColor('#8A8A8A').font('Helvetica').fontSize(7.5)
-          .text('Merci d\u2019indiquer le numéro de facture en référence de votre virement.', L + 16, by + 1, { width: W - 32 });
+          .text('Merci d’indiquer le numéro de facture en référence de votre virement.', L + 16, by + 1, { width: W - 32 });
       }
 
-      // ===== Pied de page =====
-      const foot = [camping.raison_sociale || camping.nom, camping.adresse,
-        camping.siret ? 'SIRET ' + camping.siret : null, camping.tva ? 'TVA ' + camping.tva : null].filter(Boolean).join('  ·  ');
-      // forme juridique, capital, RCS : obligatoires pour une societe (art. R123-237 du code de commerce)
-      const societe = String(params.mentions_societe || '').trim();
+      // ===== Pied de page : identité légale complète, sur chaque page =====
       const piedPage = () => {
-        const fy = doc.page.height - 38;
-        doc.rect(0, fy, doc.page.width, 38).fill(VERT);
+        const fy = doc.page.height - footH;
+        doc.rect(0, fy, doc.page.width, footH).fill(VERT);
         doc.rect(0, fy, doc.page.width, 1.5).fill(OR);
-        if (foot) doc.fillColor('#FFFFFF').font('Helvetica').fontSize(7.5).text(foot, L, fy + (societe ? 10 : 15), { width: W, align: 'center', lineBreak: false });
-        if (societe) doc.fillColor(BLANC_VERT).font('Helvetica').fontSize(7).text(societe, L, fy + 21, { width: W, align: 'center', lineBreak: false });
+        footLignes.forEach((ligne, i) => {
+          let fs = i === 0 ? 7.5 : 7;
+          doc.font('Helvetica').fontSize(fs);
+          while (fs > 5.5 && doc.widthOfString(ligne) > W + 20) { fs -= 0.25; doc.fontSize(fs); }
+          doc.fillColor(i === 0 ? '#FFFFFF' : BLANC_VERT)
+            .text(ligne, L - 10, fy + 8 + i * 10, { width: W + 20, align: 'center', lineBreak: false });
+        });
       };
       const range = doc.bufferedPageRange();
       for (let p = range.start; p < range.start + range.count; p++) { doc.switchToPage(p); piedPage(); }
@@ -936,7 +985,8 @@ function buildRecapPdf({ camping = {}, resident = {}, document = {}, preuve = nu
   });
 }
 
-module.exports = { buildContratPdf, buildFacturePdf, buildRelevePdf, buildRemisePdf, buildRecapPdf, mergeClauses, blocsContrat, fmtDate, fmtEur, canEmbedImage };
+module.exports = {
+  fmtSiret, refProforma, piedLegal, buildContratPdf, buildFacturePdf, buildRelevePdf, buildRemisePdf, buildRecapPdf, mergeClauses, blocsContrat, fmtDate, fmtEur, canEmbedImage };
 
 // Vérifie qu'une image est décodable par le moteur PDF (PNG/JPEG standard, non-CMYK).
 function canEmbedImage(buffer) {
