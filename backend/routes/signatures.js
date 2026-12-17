@@ -218,6 +218,14 @@ router.post('/:id/envoyer', requirePerm('gerer_residents'), async (req, res) => 
         + `La signature électronique a la même valeur qu\u2019une signature manuscrite (règlement eIDAS).</p>`,
     });
 
+    // Notification dans l'espace locataire (cloche + push de l'appli Mon camping).
+    // Best-effort : n'empêche jamais l'envoi.
+    require('../lib/notifications').creerNotifResident(req.activeCampingId, doc.resident_id, {
+      type: 'signature_demandee', titre: `Document à signer : ${doc.titre}`,
+      corps: `${nomCamping} vous invite à le lire et le signer, dans Documents ou depuis le lien reçu par e-mail.`,
+      entite: 'signature', entite_id: doc.id,
+    }).catch(() => {});
+
     await writeAudit(req, { action: 'email', entite: 'documents_signature', entite_id: doc.id,
       apres: { envoye_a: resident.email } });
 

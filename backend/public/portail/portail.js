@@ -902,6 +902,10 @@ $('#sig-signer').addEventListener('click', async () => {
     if (!notif) return;
     if (notif.type === 'nouveau_message') scrollVers('#fil-messages');
     else if (notif.type === 'nouvelle_facture' || notif.type === 'paiement_confirme') scrollVers('#liste-factures');
+    else if (notif.type === 'signature_demandee' || notif.type === 'document_signe') {
+      if (typeof window.allerOnglet === 'function') window.allerOnglet('documents');
+      setTimeout(() => scrollVers('#sec-signer'), 150);
+    }
   }
 
   if (typeof chargerEspace === 'function') {

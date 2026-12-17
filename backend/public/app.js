@@ -194,12 +194,12 @@ function _modalBase(innerHtml, { onMount, onSubmit } = {}) {
   });
 }
 
-window.askConfirm = (message, { titre = 'Confirmation', ok = 'Confirmer', danger = false } = {}) =>
+window.askConfirm = (message, { titre = 'Confirmation', ok = 'Confirmer', danger = false, annuler = 'Annuler' } = {}) =>
   _modalBase(`
     <h3 class="ask-titre">${esc(titre)}</h3>
     <p class="ask-msg">${esc(message).replace(/\n/g, '<br>')}</p>
     <div class="ask-actions">
-      <button class="btn btn-ghost" data-ask-cancel>Annuler</button>
+      <button class="btn btn-ghost" data-ask-cancel>${esc(annuler)}</button>
       <button class="btn ${danger ? 'btn-danger' : 'btn-primary'}" data-ask-ok>${esc(ok)}</button>
     </div>`, { onSubmit: () => true, onMount: (ov) => ov.querySelector('[data-ask-ok]')?.focus() })
     .then((v) => v === true);
@@ -5494,7 +5494,7 @@ window.nouveauContrat = async (residentId) => {
     try {
       const { contrat } = await api('/api/contrats', { method: 'POST', body });
       closeDrawer();
-      if (await askConfirm(`Contrat ${contrat.numero} créé. L\u2019envoyer en signature au résident maintenant ?`, { titre: 'Contrat créé', ok: 'Envoyer en signature' })) {
+      if (await askConfirm(`Contrat ${contrat.numero} créé. Préparez maintenant la signature : vous placerez les zones à remplir et à signer sur le contrat, puis vous l\u2019enverrez au locataire. Rien n\u2019est envoyé à cette étape.`, { titre: 'Contrat créé', ok: 'Placer les zones de signature', annuler: 'Plus tard' })) {
         await contratVersSignature(contrat.id);
       } else { route(); }
     } catch (err) { toast(err.message, true); }
@@ -5647,7 +5647,9 @@ window.editeurZones = async (id) => {
             <button class="map-chip" data-t="texte" data-act="choisirOutil" data-a1="texte">Texte</button>
             <button class="map-chip" data-t="case" data-act="choisirOutil" data-a1="case">Case à cocher</button>
           </div>
-          <p class="map-aide" style="padding:12px 0 0;background:none;border:none">Clique sur le document à l'endroit où placer la zone.</p>
+          <p class="map-aide" style="padding:12px 0 0;background:none;border:none">Clique sur le document à l'endroit où placer la zone.
+            Ensuite, fais-la glisser pour la déplacer, tire le petit carré du coin pour la redimensionner, × pour la retirer.
+            Pense à « Enregistrer les zones ».</p>
         </div>
         <div class="map-panel-sec">
           <h3>Zones posées <span class="map-count" id="nb-zones">0</span></h3>
@@ -5728,14 +5730,53 @@ function dessinerZones() {
       border:2px solid ${COUL[c.type]};background:${COUL[c.type]}22;border-radius:4px;
       display:flex;align-items:center;justify-content:center;font:600 10px Inter,sans-serif;
       color:${COUL[c.type]};cursor:pointer`;
-    d.title = c.label || LIB[c.type];
-    d.textContent = LIB[c.type];
-    d.addEventListener('click', async (e) => {
+    d.title = (c.label || LIB[c.type]) + ' — glisser pour déplacer, coin pour agrandir';
+    d.style.cursor = 'move';
+    d.style.touchAction = 'none';
+    d.style.userSelect = 'none';
+    d.innerHTML = `<span style="pointer-events:none;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;padding:0 4px">${esc(c.type === 'signature' ? LIB[c.type] : (c.label || LIB[c.type]))}</span>
+      <button type="button" class="zone-suppr" title="Retirer la zone" aria-label="Retirer la zone"
+        style="position:absolute;top:-9px;right:-9px;width:18px;height:18px;border-radius:50%;border:none;background:${COUL[c.type]};color:#fff;font:700 11px/18px Inter,sans-serif;padding:0;cursor:pointer">×</button>
+      <span class="zone-taille" title="Agrandir / réduire"
+        style="position:absolute;right:-5px;bottom:-5px;width:12px;height:12px;border-radius:3px;background:${COUL[c.type]};cursor:nwse-resize"></span>`;
+    d.querySelector('.zone-suppr').addEventListener('pointerdown', (e) => e.stopPropagation());
+    d.querySelector('.zone-suppr').addEventListener('click', async (e) => {
       e.stopPropagation();
-      if (await askConfirm(`Retirer la zone « ${c.label || LIB[c.type]} » ?`)) {
+      if (await askConfirm(`Retirer la zone « ${c.label || LIB[c.type]} » ?`, { titre: 'Retirer la zone', ok: 'Retirer', danger: true })) {
         zonesState.champs = zonesState.champs.filter((x) => x.id !== c.id);
         dessinerZones();
       }
+    });
+    d.addEventListener('click', (e) => e.stopPropagation());   // pas de nouvelle zone sous celle-ci
+    // Déplacer (corps) ou redimensionner (coin), en % de la page : souris et doigt.
+    d.addEventListener('pointerdown', (e) => {
+      if (e.button !== undefined && e.button !== 0) return;
+      e.preventDefault(); e.stopPropagation();
+      const r = holder.getBoundingClientRect();
+      const taille = e.target.classList.contains('zone-taille');
+      const depart = { px: e.clientX, py: e.clientY, x: c.x, y: c.y, w: c.w, h: c.h };
+      d.setPointerCapture(e.pointerId);
+      const bouger = (ev) => {
+        const dx = ((ev.clientX - depart.px) / r.width) * 100;
+        const dy = ((ev.clientY - depart.py) / r.height) * 100;
+        if (taille) {
+          c.w = Math.min(100 - c.x, Math.max(4, depart.w + dx));
+          c.h = Math.min(100 - c.y, Math.max(1.5, depart.h + dy));
+        } else {
+          c.x = Math.min(100 - c.w, Math.max(0, depart.x + dx));
+          c.y = Math.min(100 - c.h, Math.max(0, depart.y + dy));
+        }
+        d.style.left = c.x + '%'; d.style.top = c.y + '%';
+        d.style.width = c.w + '%'; d.style.height = c.h + '%';
+      };
+      const fin = () => {
+        d.removeEventListener('pointermove', bouger);
+        d.removeEventListener('pointerup', fin);
+        d.removeEventListener('pointercancel', fin);
+      };
+      d.addEventListener('pointermove', bouger);
+      d.addEventListener('pointerup', fin);
+      d.addEventListener('pointercancel', fin);
     });
     holder.appendChild(d);
   }
