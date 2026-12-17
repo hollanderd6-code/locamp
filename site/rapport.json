@@ -1,22 +1,22 @@
 [
   {
     "ecran": "gestion-ordi-00-connexion",
-    "ms": 4320,
+    "ms": 4355,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-01-dashboard",
-    "ms": 686,
+    "ms": 692,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-02-carte",
-    "ms": 804,
+    "ms": 829,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-03-emplacements",
-    "ms": 1372,
+    "ms": 1536,
     "problemes": []
   },
   {
@@ -26,132 +26,132 @@
   },
   {
     "ecran": "gestion-ordi-05-contrats",
-    "ms": 1248,
+    "ms": 1229,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-06-signatures",
-    "ms": 1060,
+    "ms": 1379,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-07-factures",
-    "ms": 1468,
+    "ms": 1586,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-08-reglements",
-    "ms": 920,
+    "ms": 1112,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-09-impayes",
-    "ms": 998,
+    "ms": 1349,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-10-messagerie",
-    "ms": 1732,
+    "ms": 1166,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-11-compteurs",
-    "ms": 714,
+    "ms": 732,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-12-compta",
-    "ms": 919,
+    "ms": 951,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-13-parametres",
-    "ms": 2623,
+    "ms": 2522,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-14-administration",
-    "ms": 791,
+    "ms": 817,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-00-connexion",
-    "ms": 3795,
+    "ms": 4297,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-01-dashboard",
-    "ms": 711,
+    "ms": 729,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-02-carte",
-    "ms": 833,
+    "ms": 1400,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-03-emplacements",
-    "ms": 1868,
+    "ms": 1346,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-04-residents",
-    "ms": 1065,
+    "ms": 1200,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-05-contrats",
-    "ms": 1265,
+    "ms": 1364,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-06-signatures",
-    "ms": 1123,
+    "ms": 1139,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-07-factures",
-    "ms": 1601,
+    "ms": 1604,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-08-reglements",
-    "ms": 1386,
+    "ms": 1650,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-09-impayes",
-    "ms": 1014,
+    "ms": 1165,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-10-messagerie",
-    "ms": 1138,
+    "ms": 1158,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-11-compteurs",
-    "ms": 773,
+    "ms": 818,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-12-compta",
-    "ms": 1001,
+    "ms": 1034,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-13-parametres",
-    "ms": 2676,
+    "ms": 2877,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-14-administration",
-    "ms": 879,
+    "ms": 849,
     "problemes": []
   },
   {
     "ecran": "portail-tel-00-connexion",
-    "ms": 2680,
+    "ms": 2295,
     "problemes": []
   },
   {
@@ -161,42 +161,42 @@
   },
   {
     "ecran": "portail-tel-2-factures",
-    "ms": 710,
+    "ms": 721,
     "problemes": []
   },
   {
     "ecran": "portail-tel-3-messages",
-    "ms": 746,
+    "ms": 758,
     "problemes": []
   },
   {
     "ecran": "portail-tel-4-documents",
-    "ms": 735,
+    "ms": 744,
     "problemes": []
   },
   {
     "ecran": "portail-ordi-00-connexion",
-    "ms": 2219,
+    "ms": 3092,
     "problemes": []
   },
   {
     "ecran": "portail-ordi-1-solde",
-    "ms": 683,
+    "ms": 685,
     "problemes": []
   },
   {
     "ecran": "portail-ordi-2-factures",
-    "ms": 680,
+    "ms": 690,
     "problemes": []
   },
   {
     "ecran": "portail-ordi-3-messages",
-    "ms": 706,
+    "ms": 685,
     "problemes": []
   },
   {
     "ecran": "portail-ordi-4-documents",
-    "ms": 687,
+    "ms": 697,
     "problemes": []
   }
 ]
