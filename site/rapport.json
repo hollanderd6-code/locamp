@@ -1,72 +1,72 @@
 [
   {
     "ecran": "gestion-ordi-00-connexion",
-    "ms": 3039,
+    "ms": 3817,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-01-dashboard",
-    "ms": 704,
+    "ms": 688,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-02-carte",
-    "ms": 751,
+    "ms": 1263,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-03-emplacements",
-    "ms": 1065,
+    "ms": 1552,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-04-residents",
-    "ms": 1130,
+    "ms": 979,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-05-contrats",
-    "ms": 896,
+    "ms": 946,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-06-signatures",
-    "ms": 909,
+    "ms": 964,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-07-factures",
-    "ms": 1218,
+    "ms": 1416,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-08-reglements",
-    "ms": 896,
+    "ms": 917,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-09-impayes",
-    "ms": 983,
+    "ms": 966,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-10-messagerie",
-    "ms": 898,
+    "ms": 1148,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-11-compteurs",
-    "ms": 715,
+    "ms": 736,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-12-compta",
-    "ms": 833,
+    "ms": 930,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-13-parametres",
-    "ms": 2271,
+    "ms": 2425,
     "problemes": [
       "API 500 GET /api/emplacements/tarifs",
       "console : Failed to load resource: the server responded with a status of 500 ()"
@@ -74,17 +74,17 @@
   },
   {
     "ecran": "gestion-ordi-14-administration",
-    "ms": 717,
+    "ms": 748,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-00-connexion",
-    "ms": 3062,
+    "ms": 3798,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-01-dashboard",
-    "ms": 745,
+    "ms": 714,
     "problemes": []
   },
   {
@@ -94,115 +94,112 @@
   },
   {
     "ecran": "gestion-tel-03-emplacements",
-    "ms": 1151,
+    "ms": 1836,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-04-residents",
-    "ms": 974,
+    "ms": 957,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-05-contrats",
-    "ms": 1057,
+    "ms": 1035,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-06-signatures",
-    "ms": 950,
+    "ms": 1009,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-07-factures",
-    "ms": 1450,
+    "ms": 1466,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-08-reglements",
-    "ms": 930,
+    "ms": 937,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-09-impayes",
-    "ms": 1064,
+    "ms": 999,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-10-messagerie",
-    "ms": 992,
+    "ms": 1137,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-11-compteurs",
-    "ms": 752,
+    "ms": 759,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-12-compta",
-    "ms": 853,
+    "ms": 930,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-13-parametres",
-    "ms": 2941,
-    "problemes": [
-      "API 500 GET /api/emplacements/tarifs",
-      "console : Failed to load resource: the server responded with a status of 500 ()"
-    ]
+    "ms": 2259,
+    "problemes": []
   },
   {
     "ecran": "gestion-tel-14-administration",
-    "ms": 770,
+    "ms": 767,
     "problemes": []
   },
   {
     "ecran": "portail-tel-00-connexion",
-    "ms": 2265,
+    "ms": 2289,
     "problemes": []
   },
   {
     "ecran": "portail-tel-1-solde",
-    "ms": 757,
+    "ms": 712,
     "problemes": []
   },
   {
     "ecran": "portail-tel-2-factures",
-    "ms": 738,
+    "ms": 707,
     "problemes": []
   },
   {
     "ecran": "portail-tel-3-messages",
-    "ms": 776,
+    "ms": 741,
     "problemes": []
   },
   {
     "ecran": "portail-tel-4-documents",
-    "ms": 760,
+    "ms": 728,
     "problemes": []
   },
   {
     "ecran": "portail-ordi-00-connexion",
-    "ms": 2298,
+    "ms": 2438,
     "problemes": []
   },
   {
     "ecran": "portail-ordi-1-solde",
-    "ms": 692,
+    "ms": 678,
     "problemes": []
   },
   {
     "ecran": "portail-ordi-2-factures",
-    "ms": 694,
+    "ms": 680,
     "problemes": []
   },
   {
     "ecran": "portail-ordi-3-messages",
-    "ms": 702,
+    "ms": 684,
     "problemes": []
   },
   {
     "ecran": "portail-ordi-4-documents",
-    "ms": 698,
+    "ms": 681,
     "problemes": []
   }
 ]
