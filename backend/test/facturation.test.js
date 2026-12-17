@@ -185,3 +185,11 @@ test('forfait annuel : prioritaire sur le tarif du camping', () => {
   const r = { emplacement_id: 'e1', foyer: {}, facturation: ANNUEL };
   assert.equal(resoudreFacturation(r, { meta: {} }, { tarif_mensuel: TARIF }).periodicite, 'annuel');
 });
+
+const { nomFichierFacture } = require('../lib/facturation');
+test('nom du fichier PDF : numéro de facture, avoir, proforma', () => {
+  assert.equal(nomFichierFacture({ statut: 'emise', numero: 'F-2027-0001' }), 'Facture F-2027-0001.pdf');
+  assert.equal(nomFichierFacture({ statut: 'avoir', numero: 'A-2027/3' }), 'Avoir A-2027-3.pdf');
+  assert.equal(nomFichierFacture({ statut: 'brouillon', periode: '2027-01' }, { nom: 'Dupont', prenom: 'Marie' }), 'Proforma Dupont Marie janvier 2027.pdf');
+  assert.equal(nomFichierFacture({ statut: 'brouillon', periode: '2027-02' }, { nom: 'Lefèvre' }), 'Proforma Lefevre fevrier 2027.pdf');
+});

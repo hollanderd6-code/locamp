@@ -161,6 +161,9 @@ function buildFacturePdf({ camping = {}, resident = {}, facture = {} }) {
       const isAvoir = facture.statut === 'avoir';
       const isProforma = !!facture.proforma || facture.nature === 'proforma';
       const doc = new PDFDocument({ size: 'A4', margin: 0, bufferPages: true });
+      // Titre du document : affiché dans l'onglet du navigateur à la place d'un identifiant.
+      doc.info.Title = isProforma ? 'Proforma' : `${isAvoir ? 'Avoir' : 'Facture'} ${facture.numero || ''}`.trim();
+      doc.info.Author = camping.raison_sociale || camping.nom || 'Locamp';
       const chunks = [];
       doc.on('data', (c) => chunks.push(c));
       doc.on('end', () => resolve(Buffer.concat(chunks)));

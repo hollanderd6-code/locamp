@@ -13,8 +13,10 @@ async function uploadDocument(path, buffer, mime) {
 }
 
 // Génère un lien de téléchargement signé, temporaire (défaut 120 s).
-async function signedUrl(path, expiresSec = 120) {
-  const { data, error } = await supabase.storage.from(BUCKET).createSignedUrl(path, expiresSec);
+// `nomFichier` : nom proposé à l'enregistrement (sinon l'identifiant interne).
+async function signedUrl(path, expiresSec = 120, nomFichier = null) {
+  const opts = nomFichier ? { download: nomFichier } : undefined;
+  const { data, error } = await supabase.storage.from(BUCKET).createSignedUrl(path, expiresSec, opts);
   if (error) throw error;
   return data.signedUrl;
 }

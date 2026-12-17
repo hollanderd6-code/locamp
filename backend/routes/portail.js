@@ -6,7 +6,7 @@ const { supabase } = require('../lib/supabase');
 const { resteReprise } = require('../lib/reprise');
 const { sendEmail } = require('../lib/email');
 const { checkoutFacture } = require('../lib/stripe');
-const { genererPdfFacture } = require('../lib/facturation');
+const { genererPdfFacture, nomFichierFacture } = require('../lib/facturation');
 const { uploadDocument, signedUrl } = require('../lib/storage');
 const { authResident } = require('../middleware/auth');
 
@@ -212,7 +212,7 @@ router.get('/factures/:id/pdf', async (req, res) => {
       .eq('camping_id', req.resident.camping_id).eq('resident_id', req.resident.id).eq('id', req.params.id).maybeSingle();
     if (!f) return res.status(404).json({ error: 'Facture introuvable' });
     const path = f.pdf_path || await genererPdfFacture(req.resident.camping_id, f);
-    const url = await signedUrl(path, 120);
+    const url = await signedUrl(path, 120, nomFichierFacture(f, null));
     res.json({ url, expires_in: 120 });
   } catch (e) { console.error('[portail:facture-pdf]', e.message); res.status(500).json({ error: 'Erreur serveur' }); }
 });
