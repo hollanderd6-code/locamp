@@ -260,10 +260,12 @@ function facturationDepuisTarif(tarif, resident, emplacement = null) {
   }
   if (!tarif || !tarif.actif || !(parcelle > 0 || Number(tarif.loyer) > 0)) return null;
   const tva = Number(tarif.tva || 0);
+  const foyer = compositionFoyer(resident);
+  // Ligne « par personne et par mois » (ex. provision d'eau) : × chaque occupant, enfants compris.
+  const personnes = foyer.adultes + foyer.enfants;
   const lignes = (Array.isArray(tarif.lignes) ? tarif.lignes : [])
     .filter((l) => l && l.designation && Number(l.pu_ttc) > 0)
-    .map((l) => ({ designation: l.designation, quantite: 1, pu_ttc: Number(l.pu_ttc), taux_tva: tva, prorata: true }));
-  const foyer = compositionFoyer(resident);
+    .map((l) => ({ designation: l.designation, quantite: l.par_personne ? personnes : 1, pu_ttc: Number(l.pu_ttc), taux_tva: tva, prorata: true }));
   const s = tarif.supplements || {};
   const sup = [
     ['Personne supplémentaire', Number(s.adulte), foyer.adultes - 1],

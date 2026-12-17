@@ -134,7 +134,8 @@ function tarifPropre(b) {
     loyer: r2(b.loyer),
     tva: [0, 5.5, 10, 20].includes(Number(b.tva)) ? Number(b.tva) : 10,
     lignes: (Array.isArray(b.lignes) ? b.lignes : []).slice(0, 10)
-      .map((l) => ({ designation: String(l.designation || '').slice(0, 120).trim(), pu_ttc: r2(l.pu_ttc) }))
+      .map((l) => ({ designation: String(l.designation || '').slice(0, 120).trim(), pu_ttc: r2(l.pu_ttc),
+        ...(l.par_personne ? { par_personne: true } : {}) }))
       .filter((l) => l.designation && l.pu_ttc > 0),
     supplements: { adulte: r2(s.adulte), enfant: r2(s.enfant), animal: r2(s.animal) },
   };
@@ -176,7 +177,8 @@ router.put('/tarif-camping', requireRole('admin', 'gestionnaire'), async (req, r
     let tarif;
     if (b.tarif) {
       tarif = tarifPropre(b.tarif);
-      if (tarif.actif && !(tarif.loyer > 0)) return res.status(400).json({ error: 'Indiquez le prix de la parcelle.' });
+      // Prix de la parcelle facultatif : chaque parcelle peut avoir son propre loyer
+      // (Réglages › Loyer de chaque parcelle).
       const { data: c } = await supabase.from('campings').select('parametres').eq('id', req.activeCampingId).maybeSingle();
       const avant = c?.parametres?.tarif_mensuel || null;
       const parametres = { ...(c?.parametres || {}), tarif_mensuel: tarif };
