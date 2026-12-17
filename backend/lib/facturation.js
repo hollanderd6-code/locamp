@@ -708,6 +708,20 @@ async function retirerPrestationDuBrouillon(campingId, prestationId) {
   return f.id;
 }
 
+// Nom du fichier PDF d'une facture : « Facture F-2027-0001.pdf », « Avoir … »,
+// « Proforma Dupont janvier 2027.pdf » pour un brouillon (pas encore de numéro).
+function nomFichierFacture(f, resident) {
+  const MOIS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
+  const m = /^(\d{4})-(\d{2})$/.exec(String(f.periode || ''));
+  const periode = m ? `${MOIS[Number(m[2]) - 1]} ${m[1]}` : '';
+  const nom = resident ? [resident.nom, resident.prenom].filter(Boolean).join(' ') : '';
+  const base = f.statut === 'brouillon' || !f.numero
+    ? ['Proforma', nom, periode].filter(Boolean).join(' ')
+    : `${f.statut === 'avoir' ? 'Avoir' : 'Facture'} ${f.numero}`;
+  // Sans accents : certains navigateurs abîment les noms accentués à l'enregistrement.
+  return base.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[\\/:*?"<>|]+/g, '-').replace(/\s+/g, ' ').trim() + '.pdf';
+}
+
 // Facturation mensuelle d'un camping pour une période.
 async function runFacturationMensuelle(campingId, periode) {
   periode = periode || currentPeriode();
@@ -761,4 +775,4 @@ async function runFacturationMensuelle(campingId, periode) {
   return res;
 }
 
-module.exports = { estFactureDePeriode, runFacturationMensuelle, runFacturationResident, emettreFacture, creerFacture, buildLignes, computeTotals, htDepuisTtc, resoudreFacturation, facturationDepuisTarif, compositionFoyer, taxeSejourResident, genererPdfFacture, genererProformaPdf, envoyerFactureEmail, currentPeriode, lignePrestation, ajouterPrestationsAuBrouillon, brouillonDuResident, retirerPrestationDuBrouillon };
+module.exports = { estFactureDePeriode, runFacturationMensuelle, runFacturationResident, emettreFacture, creerFacture, buildLignes, computeTotals, htDepuisTtc, resoudreFacturation, facturationDepuisTarif, compositionFoyer, taxeSejourResident, genererPdfFacture, genererProformaPdf, envoyerFactureEmail, currentPeriode, lignePrestation, ajouterPrestationsAuBrouillon, brouillonDuResident, retirerPrestationDuBrouillon, nomFichierFacture };

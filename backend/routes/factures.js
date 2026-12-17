@@ -2,7 +2,7 @@ const express = require('express');
 const { supabase } = require('../lib/supabase');
 const { writeAudit } = require('../lib/audit');
 const { signedUrl } = require('../lib/storage');
-const { runFacturationMensuelle, runFacturationResident, emettreFacture, creerFacture, genererPdfFacture, envoyerFactureEmail, currentPeriode, ajouterPrestationsAuBrouillon, facturationDepuisTarif, compositionFoyer, taxeSejourResident } = require('../lib/facturation');
+const { runFacturationMensuelle, runFacturationResident, emettreFacture, creerFacture, genererPdfFacture, envoyerFactureEmail, currentPeriode, ajouterPrestationsAuBrouillon, nomFichierFacture, facturationDepuisTarif, compositionFoyer, taxeSejourResident } = require('../lib/facturation');
 const { auth, campingScope, requireRole } = require('../middleware/auth');
 
 const router = express.Router();
@@ -602,7 +602,9 @@ router.get('/:id/pdf', async (req, res) => {
       .eq('camping_id', req.activeCampingId).eq('id', req.params.id).maybeSingle();
     if (!facture) return res.status(404).json({ error: 'Facture introuvable' });
     const path = await genererPdfFacture(req.activeCampingId, facture);
-    const url = await signedUrl(path, 120);
+    const { data: resident } = await supabase.from('residents').select('nom,prenom')
+      .eq('camping_id', req.activeCampingId).eq('id', facture.resident_id).maybeSingle();
+    const url = await signedUrl(path, 120, nomFichierFacture(facture, resident));
     await writeAudit(req, { action: 'access', entite: 'factures', entite_id: facture.id, apres: { numero: facture.numero } });
     res.json({ url, expires_in: 120 });
   } catch (e) { console.error('[factures:pdf]', e.message); res.status(500).json({ error: 'Erreur serveur' }); }
