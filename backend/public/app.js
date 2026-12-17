@@ -6101,6 +6101,49 @@ async function chargerTarifCamping() {
   });
 }
 
+/* --- Taxe de séjour : nuits de présence du mois, par résident --- */
+function chargerNuitsTaxe() {
+  const champ = $('#ts-mois');
+  const zone = $('#ts-nuits');
+  if (!champ || !zone) return;
+  const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() + 1);   // on prépare le mois suivant
+  champ.value = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  const charger = async () => {
+    zone.classList.add('muted'); zone.textContent = 'Chargement…';
+    let r;
+    try { r = await api('/api/factures/nuits?periode=' + champ.value); }
+    catch (err) { zone.textContent = err.message; return; }
+    if (!r.residents.length) { zone.textContent = 'Aucun résident sur un emplacement.'; return; }
+    const initial = {}; r.residents.forEach((x) => { initial[x.id] = x.nuits; });
+    zone.classList.remove('muted');
+    zone.innerHTML = `
+      <table><thead><tr><th>Empl.</th><th>Résident</th><th class="right">Adultes</th><th class="right">Nuits (sur ${r.jours})</th></tr></thead>
+      <tbody>${r.residents.map((x) => `<tr data-id="${x.id}">
+        <td data-l="Empl.">${esc(String(x.emplacement ?? ''))}</td>
+        <td data-l="Résident">${esc(`${x.prenom || ''} ${x.nom || ''}`.trim())}</td>
+        <td class="right" data-l="Adultes">${x.adultes}</td>
+        <td class="right" data-l="Nuits"><input type="number" min="0" max="${r.jours}" step="1" value="${x.nuits}" style="width:64px"></td></tr>`).join('')}</tbody></table>
+      <div style="margin-top:12px"><button class="btn btn-primary" id="btn-nuits" disabled>Enregistrer les nuits</button></div>`;
+    const lire = () => [...zone.querySelectorAll('tr[data-id]')].map((tr) => {
+      const n = Math.floor(Number(tr.querySelector('input').value));
+      return { id: tr.dataset.id, nuits: Number.isFinite(n) ? Math.min(Math.max(n, 0), r.jours) : r.jours };
+    }).filter((x) => x.nuits !== initial[x.id]);
+    zone.oninput = () => { $('#btn-nuits').disabled = !lire().length; };
+    $('#btn-nuits').addEventListener('click', async () => {
+      const nuits = lire();
+      if (!nuits.length) return;
+      $('#btn-nuits').disabled = true;
+      try {
+        await api('/api/factures/nuits', { method: 'PUT', body: { periode: r.periode, nuits } });
+        nuits.forEach((x) => { initial[x.id] = x.nuits; });
+        toast(nuits.length > 1 ? `Nuits de ${nuits.length} résidents enregistrées` : 'Nuits enregistrées');
+      } catch (err) { toast(err.message, true); $('#btn-nuits').disabled = false; }
+    });
+  };
+  champ.addEventListener('change', charger);
+  charger();
+}
+
 async function vueParametres() {
   const { camping: c } = await api('/api/camping');
   const p = c.parametres || {};
@@ -6219,9 +6262,14 @@ async function vueParametres() {
       <form id="f-taxe" class="form-grid" style="margin-top:12px">
         <label>Active<select name="actif"><option value="true"${ts.actif ? ' selected' : ''}>Oui</option><option value="false"${ts.actif ? '' : ' selected'}>Non</option></select></label>
         <label>Tarif / nuit / personne (€)<input name="tarif_nuit_personne" type="number" step="0.01" value="${ts.tarif_nuit_personne ?? 0}"></label>
-        <p class="muted full" style="margin:0">La taxe de séjour n'est pas soumise à TVA : le tarif saisi est le montant final.</p>
+        <p class="muted full" style="margin:0">La taxe de séjour n'est pas soumise à TVA : le tarif saisi est le montant final.
+          Elle est comptée pour chaque adulte du foyer (Tarif du camping › Foyers), sur toutes les nuits du mois.</p>
         <div class="full"><button class="btn btn-primary">Enregistrer la taxe</button></div>
       </form>
+      <h3 style="margin:22px 0 4px">Nuits du mois</h3>
+      <p class="muted" style="margin:0">Par défaut, tout le mois. Si un résident est absent, indiquez ses nuits de présence avant de générer les factures.</p>
+      <label style="display:inline-flex;gap:8px;align-items:center;margin-top:10px">Mois <input id="ts-mois" type="month"></label>
+      <div id="ts-nuits" class="muted" style="margin-top:10px">Chargement&hellip;</div>
     </div>
 
     <div class="card" style="margin-top:16px">
@@ -6318,6 +6366,7 @@ async function vueParametres() {
   });
 
   chargerTarifCamping();
+  chargerNuitsTaxe();
 
   $('#f-taxe').addEventListener('submit', async (e) => {
     e.preventDefault();

@@ -144,3 +144,24 @@ test('tarif du camping : sans emplacement ou tarif inactif, rien', () => {
   const r2 = { emplacement_id: 'e1', foyer: {} };
   assert.deepEqual(resoudreFacturation(r2, { meta: {} }, { tarif_mensuel: { ...TARIF, actif: false } }), {});
 });
+
+// --- Taxe de séjour : adultes du foyer, nuits du mois modifiables ---
+const PARAM_TS = { taxe_sejour: { actif: true, tarif_nuit_personne: 0.5 } };
+const ligneTaxe = (foyer) => buildLignes(null, { foyer, facturation: { loyer_mensuel: 374 } }, '2027-01', PARAM_TS)
+  .find((l) => l.designation.startsWith('Taxe de séjour'));
+
+test('taxe de séjour : adultes × toutes les nuits du mois par défaut', () => {
+  const l = ligneTaxe({ adultes: 2, enfants: 1 });
+  assert.equal(l.pu_ht, 31);   // 0,50 × 2 × 31
+  assert.match(l.designation, /2 pers\. × 31 nuits/);
+});
+
+test('taxe de séjour : nuits saisies pour le mois (absence)', () => {
+  const l = ligneTaxe({ adultes: 1, nuits: { '2027-01': 10, '2027-02': 3 } });
+  assert.equal(l.pu_ht, 5);
+  assert.match(l.designation, /1 pers\. × 10 nuits/);
+});
+
+test('taxe de séjour : 0 nuit, pas de ligne', () => {
+  assert.equal(ligneTaxe({ adultes: 2, nuits: { '2027-01': 0 } }), undefined);
+});

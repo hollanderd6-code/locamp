@@ -2,7 +2,7 @@ const express = require('express');
 const { supabase } = require('../lib/supabase');
 const { writeAudit } = require('../lib/audit');
 const { signedUrl } = require('../lib/storage');
-const { runFacturationMensuelle, runFacturationResident, emettreFacture, creerFacture, genererPdfFacture, envoyerFactureEmail, currentPeriode, facturationDepuisTarif, compositionFoyer } = require('../lib/facturation');
+const { runFacturationMensuelle, runFacturationResident, emettreFacture, creerFacture, genererPdfFacture, envoyerFactureEmail, currentPeriode, facturationDepuisTarif, compositionFoyer, taxeSejourResident } = require('../lib/facturation');
 const { auth, campingScope, requireRole } = require('../middleware/auth');
 
 const router = express.Router();
@@ -208,6 +208,64 @@ router.put('/tarif-camping', requireRole('admin', 'gestionnaire'), async (req, r
     }
     res.json({ ok: true, tarif: tarif || undefined, foyers });
   } catch (e) { console.error('[factures:tarif-put]', e.message); res.status(500).json({ error: 'Erreur serveur' }); }
+});
+
+// --- Taxe de séjour : nuits du mois par résident (absences) ---
+// GET /api/factures/nuits?periode=AAAA-MM -> { periode, jours, residents:[{id,nom,prenom,emplacement,adultes,nuits,saisi}] }
+router.get('/nuits', async (req, res) => {
+  try {
+    const periode = /^\d{4}-\d{2}$/.test(req.query.periode || '') ? req.query.periode : currentPeriode();
+    const [y, m] = periode.split('-').map(Number);
+    const jours = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    const [resR, empR] = await Promise.all([
+      supabase.from('residents').select('id,nom,prenom,foyer,emplacement_id').eq('camping_id', req.activeCampingId).eq('actif', true),
+      supabase.from('emplacements').select('id,numero').eq('camping_id', req.activeCampingId),
+    ]);
+    if (resR.error) throw resR.error;
+    const nums = {}; (empR.data || []).forEach((e) => { nums[e.id] = e.numero; });
+    const residents = (resR.data || []).filter((r) => r.emplacement_id).map((r) => {
+      const { personnes, nuits } = taxeSejourResident(r, periode, jours);
+      return { id: r.id, nom: r.nom, prenom: r.prenom, emplacement: nums[r.emplacement_id] ?? null,
+        adultes: personnes, nuits, saisi: (r.foyer?.nuits || {})[periode] != null };
+    }).sort((a, b) => String(a.emplacement ?? '').localeCompare(String(b.emplacement ?? ''), 'fr', { numeric: true }));
+    res.json({ periode, jours, residents });
+  } catch (e) { console.error('[factures:nuits-get]', e.message); res.status(500).json({ error: 'Erreur serveur' }); }
+});
+
+// PUT /api/factures/nuits { periode, nuits:[{id, nuits|null}] }  (null = tout le mois)
+router.put('/nuits', requireRole('admin', 'gestionnaire'), async (req, res) => {
+  try {
+    const periode = req.body?.periode;
+    if (!/^\d{4}-\d{2}$/.test(periode || '')) return res.status(400).json({ error: 'Mois invalide' });
+    const [y, m] = periode.split('-').map(Number);
+    const jours = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    const liste = (Array.isArray(req.body?.nuits) ? req.body.nuits : []).slice(0, 1000);
+    const ids = liste.map((x) => x.id).filter(Boolean);
+    if (!ids.length) return res.json({ ok: true, modifies: 0 });
+    const { data: actuels, error } = await supabase.from('residents').select('id,foyer')
+      .eq('camping_id', req.activeCampingId).in('id', ids);
+    if (error) throw error;
+    const parId = {}; (actuels || []).forEach((r) => { parId[r.id] = r; });
+    let modifies = 0;
+    for (const x of liste) {
+      const r = parId[x.id];
+      if (!r) continue;
+      const avant = r.foyer || {};
+      const n = Math.floor(Number(x.nuits));
+      const valeur = x.nuits == null || x.nuits === '' || !Number.isFinite(n) || n >= jours ? null : Math.max(0, n);
+      const nuits = { ...(avant.nuits || {}) };
+      if (valeur == null) delete nuits[periode]; else nuits[periode] = valeur;
+      if ((avant.nuits || {})[periode] === nuits[periode]) continue;
+      const apres = { ...avant, nuits };
+      const { error: e2 } = await supabase.from('residents').update({ foyer: apres })
+        .eq('camping_id', req.activeCampingId).eq('id', r.id);
+      if (e2) throw e2;
+      await writeAudit(req, { action: 'update', entite: 'residents', entite_id: r.id,
+        avant: { nuits: avant.nuits || {} }, apres: { nuits } });
+      modifies++;
+    }
+    res.json({ ok: true, modifies });
+  } catch (e) { console.error('[factures:nuits-put]', e.message); res.status(500).json({ error: 'Erreur serveur' }); }
 });
 
 // --- Configuration de facturation d'un résident (loyer + lignes récurrentes) ---
