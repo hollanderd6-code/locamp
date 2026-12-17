@@ -2573,6 +2573,13 @@ async function vueFicheClient(id) {
               <td class="right" data-l="TVA">${Number(l.taux_tva || 0)} %</td>
               <td data-l="Prorata">${l.prorata ? '<span class="badge emise">au prorata</span>' : '<span class="muted">fixe</span>'}</td>
             </tr>`).join('')}
+            ${cfgRes.taxe ? `<tr>
+              <td data-l="Désignation">Taxe de séjour <span class="muted">(${cfgRes.taxe.personnes} adulte${cfgRes.taxe.personnes > 1 ? 's' : ''} × nuits du mois${fact.periodicite === 'annuel' ? ', sur l\u2019année' : ''})</span></td>
+              <td class="right" data-l="Qté">${cfgRes.taxe.personnes}</td>
+              <td class="right" data-l="PU TTC">${eur(cfgRes.taxe.tarif)} <span class="muted">/ nuit</span></td>
+              <td class="right" data-l="TVA">—</td>
+              <td data-l="Prorata"><span class="muted">selon les nuits</span></td>
+            </tr>` : ''}
           </tbody></table>`
           : '<p class="muted" style="margin-top:10px">Aucun montant configuré. Cliquez sur « Configurer » pour saisir le loyer et les lignes qui reviennent chaque mois (forfait, redevance OM…).</p>'}
       </div>
