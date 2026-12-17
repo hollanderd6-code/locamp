@@ -590,7 +590,7 @@ function buildFacturePdf({ camping = {}, resident = {}, facture = {} }) {
       if (isAvoir && facture.avoir_de) mentions.push('Avoir émis en correction d’une facture antérieure.');
       const libres = params.mentions_libres && String(params.mentions_libres).trim() ? String(params.mentions_libres).trim() : '';
       const rib = params.rib || {};
-      const hasRib = !isProforma && !isAvoir && (rib.iban || rib.bic || rib.titulaire);
+      const hasRib = !isAvoir && (rib.iban || rib.bic || rib.titulaire);   // factures et proformas
       const ribH = hasRib ? 42 + (rib.titulaire ? 13 : 0) + (rib.iban ? 13 : 0) + (rib.bic ? 13 : 0) : 0;
 
       doc.font('Helvetica').fontSize(8);
@@ -627,7 +627,7 @@ function buildFacturePdf({ camping = {}, resident = {}, facture = {} }) {
         if (rib.iban) ribLine('IBAN', String(rib.iban).replace(/\s+/g, ' ').toUpperCase());
         if (rib.bic) ribLine('BIC', String(rib.bic).replace(/\s+/g, '').toUpperCase());
         doc.fillColor('#8A8A8A').font('Helvetica').fontSize(7.5)
-          .text('Merci d’indiquer le numéro de facture en référence de votre virement.', L + 16, by + 1, { width: W - 32 });
+          .text(`Merci d’indiquer ${isProforma ? 'la référence ' + refProforma(facture, resident) : 'le numéro de facture'} en référence de votre virement.`, L + 16, by + 1, { width: W - 32 });
       }
 
       // ===== Pied de page : identité légale complète, sur chaque page =====
