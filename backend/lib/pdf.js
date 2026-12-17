@@ -260,7 +260,6 @@ function buildFacturePdf({ camping = {}, resident = {}, facture = {} }) {
       if (pro && resident.siret) lignesClient.push({ t: 'SIRET ' + resident.siret, petit: true });
       if (pro && resident.tva_intra) lignesClient.push({ t: 'TVA ' + resident.tva_intra, petit: true });
       if (!resident.adresse && resident.email) lignesClient.push({ t: resident.email });
-      if (resident.compte_comptable) lignesClient.push({ t: 'Compte ' + resident.compte_comptable, petit: true });
       const hClient = Math.max(88, 32 + lignesClient.length * 12 + 5);
       const clientW = 290;
       doc.roundedRect(L, clientY, clientW, hClient, 8).fill(MENTHE);
