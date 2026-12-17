@@ -6153,7 +6153,7 @@ async function chargerTarifCamping() {
   champ('actif', tarif.loyer ? String(tarif.actif !== false) : 'true');
   champ('tva', tarif.tva ?? 10);
   champ('loyer', tarif.loyer);
-  [0, 1, 2].forEach((i) => { champ(`l${i + 1}_designation`, lignes[i]?.designation); champ(`l${i + 1}_pu`, lignes[i]?.pu_ttc); });
+  [0, 1, 2, 3].forEach((i) => { champ(`l${i + 1}_designation`, lignes[i]?.designation); champ(`l${i + 1}_pu`, lignes[i]?.pu_ttc); champ(`l${i + 1}_pp`, lignes[i]?.par_personne ? '1' : ''); });
   const s = tarif.supplements || {};
   champ('adulte', s.adulte); champ('enfant', s.enfant); champ('animal', s.animal);
 
@@ -6162,14 +6162,15 @@ async function chargerTarifCamping() {
     const n = (v) => Number(String(v || '').replace(',', '.')) || 0;
     return {
       actif: f.actif === 'true', tva: Number(f.tva), loyer: n(f.loyer),
-      lignes: [1, 2, 3].map((i) => ({ designation: (f[`l${i}_designation`] || '').trim(), pu_ttc: n(f[`l${i}_pu`]) }))
+      lignes: [1, 2, 3, 4].map((i) => ({ designation: (f[`l${i}_designation`] || '').trim(), pu_ttc: n(f[`l${i}_pu`]), par_personne: f[`l${i}_pp`] === '1' }))
         .filter((l) => l.designation && l.pu_ttc > 0),
       supplements: { adulte: n(f.adulte), enfant: n(f.enfant), animal: n(f.animal) },
     };
   };
   const total = (t, r) => {
-    if (!t.actif || !(t.loyer > 0)) return null;
-    return t.loyer + t.lignes.reduce((a, l) => a + l.pu_ttc, 0)
+    const loyer = r.loyer_parcelle > 0 ? r.loyer_parcelle : t.loyer;
+    if (!t.actif || !(loyer > 0)) return null;
+    return loyer + t.lignes.reduce((a, l) => a + l.pu_ttc * (l.par_personne ? r.adultes + r.enfants : 1), 0)
       + t.supplements.adulte * Math.max(0, r.adultes - 1) + t.supplements.enfant * r.enfants + t.supplements.animal * r.animaux;
   };
 
@@ -6179,7 +6180,7 @@ async function chargerTarifCamping() {
   zone.classList.remove('muted');
   zone.innerHTML = `
     <table><thead><tr><th>Empl.</th><th>Résident</th><th class="right">Adultes</th><th class="right">Enfants &lt; 7 ans</th><th class="right">Animaux</th><th class="right">Par mois</th></tr></thead>
-    <tbody>${residents.map((r) => `<tr data-id="${r.id}" data-source="${r.source}">
+    <tbody>${residents.map((r) => `<tr data-id="${r.id}" data-source="${r.source}" data-parcelle="${Number(r.loyer_parcelle) || ''}">
       <td data-l="Empl.">${esc(String(r.emplacement ?? ''))}</td>
       <td data-l="Résident">${esc(`${r.prenom || ''} ${r.nom || ''}`.trim())}</td>
       <td class="right" data-l="Adultes">${nb(r, 'adultes', 1)}</td>
@@ -6190,7 +6191,7 @@ async function chargerTarifCamping() {
 
   const ligneDe = (tr) => {
     const v = (k, min) => { const x = Math.floor(Number(tr.querySelector(`[data-k="${k}"]`).value)); return Number.isFinite(x) && x >= min ? Math.min(x, 20) : min; };
-    return { id: tr.dataset.id, adultes: v('adultes', 1), enfants: v('enfants', 0), animaux: v('animaux', 0) };
+    return { id: tr.dataset.id, adultes: v('adultes', 1), enfants: v('enfants', 0), animaux: v('animaux', 0), loyer_parcelle: Number(tr.dataset.parcelle) || 0 };
   };
   const initial = {}; residents.forEach((r) => { initial[r.id] = `${r.adultes}/${r.enfants}/${r.animaux}`; });
   const modifies = () => [...zone.querySelectorAll('tr[data-id]')].map(ligneDe)
@@ -6215,7 +6216,6 @@ async function chargerTarifCamping() {
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     const t = lire();
-    if (t.actif && !(t.loyer > 0)) { toast('Indiquez le prix de la parcelle.', true); return; }
     try { await api('/api/factures/tarif-camping', { method: 'PUT', body: { tarif: t } }); toast('Tarif enregistré'); }
     catch (err) { toast(err.message, true); }
   });
@@ -6517,14 +6517,15 @@ async function vueParametres() {
       <form id="f-tarif" class="form-grid" style="margin-top:12px">
         <label>Appliquer ce tarif<select name="actif"><option value="true">Oui</option><option value="false">Non</option></select></label>
         <label>TVA (%)<select name="tva">${[10, 20, 5.5, 0].map((v) => `<option value="${v}">${String(v).replace('.', ',')} %</option>`).join('')}</select></label>
-        <label>Parcelle, pour une personne (€ / mois)<input name="loyer" type="number" step="0.01" min="0" placeholder="374.00"></label>
+        <label>Parcelle, pour une personne (€ / mois)<input name="loyer" type="number" step="0.01" min="0" placeholder="374.00">
+          <span class="muted" style="font-size:12px;font-weight:400">Facultatif si chaque parcelle a son loyer (carte « Loyer de chaque parcelle »).</span></label>
         <span></span>
-        <label>Ligne fixe<input name="l1_designation" placeholder="Forfait Confort"></label>
-        <label>Montant (€ / mois)<input name="l1_pu" type="number" step="0.01" min="0" placeholder="3.05"></label>
-        <label>Ligne fixe<input name="l2_designation" placeholder="Redevance ordures ménagères"></label>
-        <label>Montant (€ / mois)<input name="l2_pu" type="number" step="0.01" min="0" placeholder="17.50"></label>
-        <label>Ligne fixe (facultatif)<input name="l3_designation"></label>
-        <label>Montant (€ / mois)<input name="l3_pu" type="number" step="0.01" min="0"></label>
+        ${[['Forfait Confort', '3.05'], ['Redevance ordures ménagères', '17.50'], ['', ''], ['', '']].map(([ph, pu], i) => `
+        <div class="full" style="display:grid;grid-template-columns:2fr 1fr 1.3fr;gap:12px">
+          <label>Ligne fixe${i >= 2 ? ' (facultatif)' : ''}<input name="l${i + 1}_designation" placeholder="${ph}"></label>
+          <label>Montant (€ / mois)<input name="l${i + 1}_pu" type="number" step="0.01" min="0" placeholder="${pu}"></label>
+          <label>Compté<select name="l${i + 1}_pp" style="padding-right:34px"><option value="">par mois</option><option value="1">par personne</option></select></label>
+        </div>`).join('')}
         <label>Par adulte en plus du premier (€ / mois)<input name="adulte" type="number" step="0.01" min="0" placeholder="63.50"></label>
         <label>Par enfant de moins de 7 ans (€ / mois)<input name="enfant" type="number" step="0.01" min="0" placeholder="27.00"></label>
         <label>Par animal domestique (€ / mois)<input name="animal" type="number" step="0.01" min="0" placeholder="9.50"></label>

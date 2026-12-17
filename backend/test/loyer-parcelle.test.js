@@ -38,3 +38,17 @@ test('loyerParcelle : arrondi au centime, 0 si vide', () => {
   assert.equal(loyerParcelle({ loyer_base: null }), 0);
   assert.equal(loyerParcelle(null), 0);
 });
+
+test('ligne « par personne » : × occupants (adultes + enfants), tarif sans prix unique', () => {
+  const t = { actif: true, tva: 10, loyer: 0, supplements: {}, lignes: [
+    { designation: 'Forfait confort', pu_ttc: 6 },
+    { designation: 'Provision charges eau', pu_ttc: 7.2, par_personne: true },
+    { designation: 'Redevance OM', pu_ttc: 17.5 },
+  ] };
+  const f = resoudreFacturation({ emplacement_id: 'e1', foyer: { adultes: 2, enfants: 1 } }, { loyer_base: 620 }, { tarif_mensuel: t });
+  assert.equal(f.loyer_mensuel, 620);
+  assert.deepEqual(f.lignes.map((l) => [l.designation, l.quantite, l.pu_ttc]),
+    [['Forfait confort', 1, 6], ['Provision charges eau', 3, 7.2], ['Redevance OM', 1, 17.5]]);
+  // parcelle sans loyer et tarif sans prix : rien de facturé automatiquement
+  assert.equal(facturationDepuisTarif(t, { foyer: {} }, { loyer_base: 0 }), null);
+});
