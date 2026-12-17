@@ -6268,12 +6268,12 @@ async function chargerLoyersParcelles() {
       <button type="button" class="btn btn-ghost btn-sm" id="lp-coller">Coller une liste…</button>
       <span class="muted" style="font-size:12.5px">${d.tarif_camping ? `Sans loyer propre : ${eur(d.tarif_camping)} (tarif du camping).` : 'Aucun tarif du camping actif : une parcelle sans loyer n’est pas facturée automatiquement.'}</span>
     </div>
-    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;padding:12px;border-radius:10px;background:var(--sapin-pale, #EAF3EE);margin-bottom:12px">
+    <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end;padding:14px 16px;border-radius:10px;background:var(--sapin-pale, #EAF3EE);margin-bottom:12px">
       <strong style="width:100%;font-size:13px">Augmenter les parcelles cochées</strong>
-      <label style="margin:0">Type<select id="lp-mode"><option value="pct">En pourcentage</option><option value="eur">En euros</option></select></label>
-      <label style="margin:0">Valeur<input id="lp-val" type="number" step="0.01" placeholder="3" style="width:100px"></label>
-      <label style="margin:0">Arrondi<select id="lp-arr"><option value="0.01">au centime</option><option value="1">à l’euro</option><option value="5">aux 5 €</option></select></label>
-      <button type="button" class="btn btn-ghost btn-sm" id="lp-appliquer">Calculer</button>
+      <label style="margin:0">Type<select id="lp-mode" style="min-width:200px;padding-right:38px"><option value="pct">En pourcentage</option><option value="eur">En euros</option></select></label>
+      <label style="margin:0">Valeur<input id="lp-val" type="number" step="0.01" placeholder="3" style="width:120px"></label>
+      <label style="margin:0">Arrondi<select id="lp-arr" style="min-width:170px;padding-right:38px"><option value="0.01">au centime</option><option value="1">à l’euro</option><option value="5">aux 5 €</option></select></label>
+      <button type="button" class="btn btn-primary" id="lp-appliquer" style="min-height:44px">Calculer</button>
       <span class="muted" id="lp-info" style="font-size:12.5px"></span>
     </div>
     <table><thead><tr><th style="width:34px"><input type="checkbox" id="lp-tout" title="Tout cocher"></th><th>Parcelle</th><th>Occupant</th><th class="right">Loyer actuel</th><th class="right">Nouveau loyer (€ / mois)</th></tr></thead>
