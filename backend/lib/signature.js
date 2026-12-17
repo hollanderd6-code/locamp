@@ -395,13 +395,21 @@ async function signerDocument({ jeton, corps = {}, ip, userAgent, canal } = {}) 
     }
 
     try {
-      const { creerNotifsStaff } = require('./notifications');
+      const { creerNotifsStaff, creerNotifResident } = require('./notifications');
       creerNotifsStaff(doc.camping_id, {
         type: 'document_signe', perm: 'gerer_residents',
         titre: `Document signé : ${doc.titre}`,
         corps: `${signataireNom} a signé « ${doc.titre} ».`,
         entite: 'documents_signature', entite_id: doc.id,
       }).catch(() => {});
+      // Le locataire aussi : confirmation dans son espace (cloche + push).
+      if (doc.resident_id) {
+        creerNotifResident(doc.camping_id, doc.resident_id, {
+          type: 'document_signe', titre: `Document signé : ${doc.titre}`,
+          corps: 'Merci ! La copie signée et son certificat vous ont été envoyés par e-mail.',
+          entite: 'signature', entite_id: doc.id,
+        }).catch(() => {});
+      }
     } catch { /* module notif absent : ignore */ }
 
     return { ok: true, message: 'Votre document a été signé. Une copie et son certificat vous ont été envoyés par e-mail.' };
