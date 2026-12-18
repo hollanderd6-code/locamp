@@ -54,21 +54,32 @@ router.get('/export.csv', requireRole('admin', 'comptabilite'), async (req, res)
   } catch (e) { console.error('[compta:csv]', e.message); res.status(500).json({ error: 'Erreur serveur' }); }
 });
 
-// GET /api/compta/tva-encaissements?debut=YYYY-MM-DD&fin=YYYY-MM-DD
+// GET /api/compta/tva-encaissements?debut=YYYY-MM-DD&fin=YYYY-MM-DD[&taux_non_reparti=10]
 // Régime "TVA sur les encaissements" : la TVA est exigible au paiement.
 // Ventile chaque règlement de la période par taux de TVA, au prorata des factures lettrées.
+//  - la part qui solde un SOLDE REPRIS (ancien logiciel, année précédente) ne
+//    donne pas lieu à TVA : elle a été déclarée quand elle a été facturée ;
+//  - la part non lettrée (avance, paiement sans facture) est comptée au taux
+//    choisi (taux_non_reparti), ou laissée à part si aucun taux n'est donné.
 router.get('/tva-encaissements', requireRole('admin', 'comptabilite'), async (req, res) => {
   try {
     const { debut, fin } = periode(req);
-    const [{ data: regs, error: e1 }, { data: factures, error: e2 }] = await Promise.all([
+    const tnr = req.query.taux_non_reparti;
+    const tauxNonReparti = tnr === undefined || tnr === '' || tnr === 'aucun' ? null : Number(tnr);
+    const [{ data: regs, error: e1 }, { data: factures, error: e2 }, { data: residents }, { data: moyens }] = await Promise.all([
       supabase.from('reglements').select('id,resident_id,mode,montant,date_reglement,affectations')
         .eq('camping_id', req.activeCampingId).gte('date_reglement', debut).lte('date_reglement', fin)
         .order('date_reglement'),
       supabase.from('factures').select('id,numero,lignes,total_ttc,total_tva')
         .eq('camping_id', req.activeCampingId),
+      supabase.from('residents').select('id,nom,prenom,compte_comptable').eq('camping_id', req.activeCampingId),
+      supabase.from('moyens_paiement').select('code,libelle').eq('camping_id', req.activeCampingId)
+        .then((r) => r, () => ({ data: [] })),
     ]);
     if (e1) throw e1; if (e2) throw e2;
     const fmap = {}; (factures || []).forEach((f) => { fmap[f.id] = f; });
+    const rmap = {}; (residents || []).forEach((r) => { rmap[r.id] = r; });
+    const mlib = {}; (moyens || []).forEach((m) => { mlib[m.code] = m.libelle; });
 
     const r2 = (n) => Math.round(Number(n || 0) * 100) / 100;
     // Répartition TTC par taux d'une facture (à partir de ses lignes)
@@ -83,37 +94,62 @@ router.get('/tva-encaissements', requireRole('admin', 'comptabilite'), async (re
     }
 
     const parTaux = {};      // taux -> { base_ht, tva, ttc }
+    const ajouter = (t, ttc) => {
+      const ht = ttc / (1 + t / 100);
+      if (!parTaux[t]) parTaux[t] = { base_ht: 0, tva: 0, ttc: 0 };
+      parTaux[t].base_ht += ht; parTaux[t].tva += ttc - ht; parTaux[t].ttc += ttc;
+    };
     const detail = [];
-    let nonVentile = 0;      // encaissements sans lettrage (TVA indéterminable)
+    let nonVentile = 0;      // encaissements sans lettrage, sans taux choisi
+    let reprises = 0;        // parts qui soldent un solde repris : hors TVA
     for (const g of (regs || [])) {
       const affs = Array.isArray(g.affectations) ? g.affectations : [];
+      const res = rmap[g.resident_id] || {};
+      const base = { id: g.id, date: g.date_reglement, mode: g.mode, mode_libelle: mlib[g.mode] || g.mode,
+        resident: `${res.nom || ''}${res.prenom ? ' ' + res.prenom : ''}`.trim() || '—',
+        compte: res.compte_comptable || null };
       let resteRegl = Number(g.montant || 0);
-      const dSplit = {};
       for (const a of affs) {
+        const part = r2(Math.min(Number(a.montant || 0), resteRegl));
+        if (part <= 0) continue;
+        if (a.reprise_id) {
+          resteRegl = r2(resteRegl - part);
+          reprises = r2(reprises + part);
+          detail.push({ ...base, montant: part, nature: 'reprise', libelle: 'Solde repris (déjà déclaré)', ventilation: {} });
+          continue;
+        }
         const f = fmap[a.facture_id];
         if (!f || !Number(f.total_ttc)) continue;
-        const part = Math.min(Number(a.montant || 0), resteRegl);
         resteRegl = r2(resteRegl - part);
         const repart = ttcParTaux(f);
         const totTtc = Object.values(repart).reduce((s2, v) => s2 + v, 0) || Number(f.total_ttc);
+        const dSplit = {};
         for (const [taux, ttcTaux] of Object.entries(repart)) {
-          const ratio = ttcTaux / totTtc;
-          const encaisseTaux = part * ratio;
-          const t = Number(taux);
-          const ht = encaisseTaux / (1 + t / 100);
-          const tva = encaisseTaux - ht;
-          if (!parTaux[t]) parTaux[t] = { base_ht: 0, tva: 0, ttc: 0 };
-          parTaux[t].base_ht += ht; parTaux[t].tva += tva; parTaux[t].ttc += encaisseTaux;
-          dSplit[t] = r2((dSplit[t] || 0) + encaisseTaux);
+          const enc = part * (ttcTaux / totTtc);
+          ajouter(Number(taux), enc);
+          dSplit[Number(taux)] = r2((dSplit[Number(taux)] || 0) + enc);
+        }
+        detail.push({ ...base, montant: part, nature: 'facture', facture: f.numero, ventilation: dSplit });
+      }
+      if (resteRegl > 0.004) {
+        if (tauxNonReparti != null && Number.isFinite(tauxNonReparti)) {
+          ajouter(tauxNonReparti, resteRegl);
+          detail.push({ ...base, montant: resteRegl, nature: 'non_reparti', libelle: `Non lettré, compté à ${tauxNonReparti} %`,
+            ventilation: { [tauxNonReparti]: resteRegl } });
+        } else {
+          nonVentile = r2(nonVentile + resteRegl);
+          detail.push({ ...base, montant: resteRegl, nature: 'non_reparti', libelle: 'Non lettré (TVA non calculée)', ventilation: {} });
         }
       }
-      if (resteRegl > 0.004) nonVentile = r2(nonVentile + resteRegl);
-      detail.push({ id: g.id, date: g.date_reglement, mode: g.mode, montant: g.montant, ventilation: dSplit,
-        non_ventile: resteRegl > 0.004 ? resteRegl : 0 });
     }
     for (const t in parTaux) { parTaux[t].base_ht = r2(parTaux[t].base_ht); parTaux[t].tva = r2(parTaux[t].tva); parTaux[t].ttc = r2(parTaux[t].ttc); }
     const totalTva = r2(Object.values(parTaux).reduce((s2, v) => s2 + v.tva, 0));
-    res.json({ debut, fin, par_taux: parTaux, total_tva_exigible: totalTva, non_ventile: nonVentile, reglements: detail });
+    const totalTtc = r2(Object.values(parTaux).reduce((s2, v) => s2 + v.ttc, 0));
+    const totalHt = r2(Object.values(parTaux).reduce((s2, v) => s2 + v.base_ht, 0));
+    const encaisse = r2((regs || []).reduce((s2, g) => s2 + Number(g.montant || 0), 0));
+    res.json({ debut, fin, par_taux: parTaux, total_tva_exigible: totalTva, total_ttc: totalTtc, total_ht: totalHt,
+      encaisse, non_ventile: nonVentile, reprises, taux_non_reparti: tauxNonReparti, detail,
+      reglements: detail /* ancien nom */ });
   } catch (e) { console.error('[compta:tva-enc]', e.message); res.status(500).json({ error: 'Erreur serveur' }); }
 });
 
@@ -125,9 +161,11 @@ router.get('/export-logiciel', requireRole('admin', 'comptabilite'), async (req,
     const { buffer, lignes, pieces } = await exportCompta(req.activeCampingId, p.debut, p.fin);
     await writeAudit(req, { action: 'export', entite: 'compta',
       apres: { debut: p.debut, fin: p.fin, lignes, pieces, format: 'colonnes_fixes' } });
-    const mois = String(p.debut).slice(2, 7).replace('-', '');
+    // Ciel Compta : Dossier > Importer > « Format Ciel (XIMPORT) ».
+    const per = String(p.debut).slice(0, 7) === String(p.fin).slice(0, 7)
+      ? String(p.debut).slice(0, 7) : `${p.debut}_${p.fin}`;
     res.setHeader('Content-Type', 'text/plain; charset=ISO-8859-1');
-    res.setHeader('Content-Disposition', `attachment; filename="Ximport_${mois}.txt"`);
+    res.setHeader('Content-Disposition', `attachment; filename="XIMPORT_${per}.TXT"`);
     res.send(buffer);
   } catch (e) { console.error('[compta:export-logiciel]', e.message); res.status(500).json({ error: 'Erreur serveur' }); }
 });

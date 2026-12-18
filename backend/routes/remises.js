@@ -87,7 +87,8 @@ router.post('/', requireRole('admin', 'gestionnaire', 'comptabilite'), async (re
     const moyenCode = codesSel[0];
     const moyenLib = moyens.find((m) => m.code === moyenCode)?.libelle || moyenCode;
 
-    const year = new Date().getFullYear();
+    // Année du dépôt (et non l'horloge du serveur, en UTC) : un dépôt du 31/12 reste dans son année.
+    const year = String(date_remise || new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Paris' })).slice(0, 4);
     const { data: seqData, error: seqErr } = await supabase.rpc('next_compteur', { p_camping: req.activeCampingId, p_cle: `remise:${year}` });
     if (seqErr) throw seqErr;
     const seq = Array.isArray(seqData) ? seqData[0] : seqData;
@@ -95,7 +96,7 @@ router.post('/', requireRole('admin', 'gestionnaire', 'comptabilite'), async (re
 
     const { data: remise, error: insErr } = await supabase.from('remises_banque').insert({
       camping_id: req.activeCampingId, numero, banque: banque || null, moyen_code: moyenCode,
-      date_remise: date_remise || new Date().toISOString().slice(0, 10), auteur_id: req.user.uid,
+      date_remise: date_remise || new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Paris' }), auteur_id: req.user.uid,
     }).select().single();
     if (insErr) throw insErr;
 
