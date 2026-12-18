@@ -73,13 +73,40 @@ async function libelles(fiches) {
   return out;
 }
 
-function htmlLien({ prenom, intro, lien, bouton }) {
+function htmlLien({ prenom, intro, lien, bouton, applis = false }) {
   return `<p>Bonjour ${esc(prenom || '')},</p>`
     + `<p>${intro}</p>`
     + `<p><a href="${lien}" style="display:inline-block;padding:12px 22px;background:#175243;color:#fff;`
     + `border-radius:8px;text-decoration:none;font-weight:600">${bouton}</a></p>`
     + `<p style="font-size:13px;color:#444">Si le bouton ne fonctionne pas, copiez ce lien dans votre navigateur :<br>`
-    + `<span style="word-break:break-all">${lien}</span></p>`;
+    + `<span style="word-break:break-all">${lien}</span></p>`
+    + (applis ? blocApplis() : '');
+}
+
+// Appli locataire « Mon camping » : liens des stores (surchargeables par variables d'environnement).
+const APPLI_ANDROID = process.env.APPLI_LOCATAIRE_ANDROID_URL || 'https://play.google.com/store/apps/details?id=com.locamp.portail';
+const APPLI_IOS = process.env.APPLI_LOCATAIRE_IOS_URL || '';
+function blocApplis() {
+  const btn = (url, txt) => `<a href="${url}" style="display:inline-block;margin:4px 8px 4px 0;padding:10px 16px;background:#fff;`
+    + `color:#175243;border:1.5px solid #175243;border-radius:8px;text-decoration:none;font-weight:600">${txt}</a>`;
+  const boutons = [APPLI_IOS ? btn(APPLI_IOS, 'Télécharger sur l’App Store (iPhone)') : '',
+    APPLI_ANDROID ? btn(APPLI_ANDROID, 'Télécharger sur Google Play (Android)') : ''].join('');
+  if (!boutons) return '';
+  return `<div style="margin-top:22px;padding:16px 18px;background:#EAF3EE;border-radius:10px">`
+    + `<p style="margin:0 0 6px;font-weight:700;color:#175243">📱 Installez l’application « Mon camping »</p>`
+    + `<p style="margin:0 0 10px;font-size:14px;color:#333">Recevez une notification dès qu’une facture, un message ou un document `
+    + `à signer vous attend. Connectez-vous dans l’application avec votre adresse e-mail et le mot de passe choisi ci-dessus.</p>`
+    + `<p style="margin:0">${boutons}</p></div>`;
+}
+
+// Dates de suivi (db/24) : best-effort, sans effet si la migration n'est pas passée.
+async function noterSuivi(ids, champs) {
+  try {
+    const liste = (Array.isArray(ids) ? ids : [ids]).filter(Boolean);
+    if (!liste.length) return;
+    const { error } = await supabase.from('residents').update(champs).in('id', liste);
+    if (error && !/column/i.test(error.message)) console.error('[portail:suivi]', error.message);
+  } catch (e) { console.error('[portail:suivi]', e.message); }
 }
 
 // Envoi du lien de création/réinitialisation. Réponse TOUJOURS générique
@@ -137,7 +164,7 @@ async function envoyerActivation(residentId, { renvoi = false } = {}) {
       prenom: r.prenom,
       intro: `Votre espace locataire de <b>${esc(nomCamping)}</b> est accessible avec votre adresse `
         + `<b>${esc(email)}</b> et votre mot de passe habituel.`,
-      lien, bouton: 'Ouvrir mon espace',
+      lien, bouton: 'Ouvrir mon espace', applis: true,
     });
   } else {
     lien = `${baseUrl()}/portail/?activation=${motDePasseToken(r, '7d')}`;
@@ -145,7 +172,7 @@ async function envoyerActivation(residentId, { renvoi = false } = {}) {
       prenom: r.prenom,
       intro: `<b>${esc(nomCamping)}</b> vous ouvre un espace locataire : factures, paiements, documents et messages. `
         + 'Pour l’activer, choisissez votre mot de passe (lien valable 7 jours) :',
-      lien, bouton: 'Activer mon espace',
+      lien, bouton: 'Activer mon espace', applis: true,
     });
   }
 
@@ -154,6 +181,7 @@ async function envoyerActivation(residentId, { renvoi = false } = {}) {
     subject: renvoi || !dejaActive ? `Votre espace locataire — ${nomCamping}` : `Nouvel espace locataire — ${nomCamping}`,
     html,
   });
+  if (!out.skipped) await noterSuivi(r.id, { portail_invite_le: new Date().toISOString() });
   return {
     ok: true,
     envoye_a: email,
@@ -183,8 +211,27 @@ async function definirMotDePasse(jeton, mot_de_passe) {
   const hash = await bcrypt.hash(mot_de_passe, 10);
   const fiches = await parEmail(r.email);
   const ids = [...new Set([r.id, ...fiches.map((f) => f.id)])];
+  // Première activation (aucune fiche de cette adresse n'avait de mot de passe) ?
+  const premiere = ![r, ...fiches].some((f) => f.mot_de_passe_hash);
   const { error } = await supabase.from('residents').update({ mot_de_passe_hash: hash }).in('id', ids);
   if (error) return { error: 'Enregistrement impossible. La migration db/15_portail_mdp.sql a-t-elle été exécutée ?', code: 500 };
+  if (premiere) {
+    const maintenant = new Date().toISOString();
+    await noterSuivi(ids, { portail_active_le: maintenant, portail_derniere_visite: maintenant });
+    // Le gérant de chaque camping concerné est prévenu (cloche + push).
+    const { creerNotifsStaff } = require('./notifications');
+    const parCamping = new Map();
+    [r, ...fiches].forEach((f) => { if (f.actif !== false && !parCamping.has(f.camping_id)) parCamping.set(f.camping_id, f); });
+    for (const [cid, f] of parCamping) {
+      const nom = `${f.prenom || ''} ${f.nom || ''}`.trim() || f.email;
+      creerNotifsStaff(cid, {
+        type: 'espace_active', perm: 'gerer_residents',
+        titre: `Espace locataire activé : ${nom}`,
+        corps: `${nom} a créé son compte et peut maintenant consulter ses factures, documents et messages.`,
+        entite: 'resident', entite_id: f.id, lien: `#/residents/${f.id}`,
+      }).catch(() => {});
+    }
+  }
   return { token: sessionToken(r) };
 }
 
@@ -210,6 +257,7 @@ async function connexion(email, mot_de_passe) {
 }
 
 module.exports = {
+  noterSuivi, blocApplis,
   norm,
   parEmail,
   libelles,

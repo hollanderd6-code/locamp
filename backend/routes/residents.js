@@ -120,6 +120,24 @@ router.get('/', async (req, res) => {
     }
     residents.forEach((r) => { r.contrat = ctrMap[r.id] || null; });
 
+    // Espace locataire : activé ou non (le condensat ne quitte pas le serveur),
+    // et dates de suivi (db/24 ; ignorées si la migration n'est pas passée).
+    if (ids.length) {
+      const [hashR, suiviR] = await Promise.all([
+        supabase.from('residents').select('id,mot_de_passe_hash').eq('camping_id', cid).in('id', ids),
+        supabase.from('residents').select('id,portail_invite_le,portail_active_le,portail_derniere_visite').eq('camping_id', cid).in('id', ids),
+      ]);
+      const actif = new Set((hashR.data || []).filter((x) => x.mot_de_passe_hash).map((x) => x.id));
+      const suivi = {}; (suiviR.error ? [] : suiviR.data || []).forEach((x) => { suivi[x.id] = x; });
+      residents.forEach((r) => {
+        const s = suivi[r.id] || {};
+        r.portail_active = actif.has(r.id);
+        r.portail_invite_le = s.portail_invite_le || null;
+        r.portail_active_le = s.portail_active_le || null;
+        r.portail_derniere_visite = s.portail_derniere_visite || null;
+      });
+    }
+
     res.json({ residents });
   } catch (e) {
     console.error('[residents:list]', e.message);
