@@ -116,6 +116,29 @@ test('EXPORT — ligne de 142 caractères, format exact du logiciel comptable', 
   assert.equal(l.slice(84, 85), 'D');         // sens
 });
 
+test('EXPORT CIEL — n° de pièce, compte, libellé du compte et marque « O2003 » aux bonnes positions', () => {
+  const l = ligne({ piece: 12, journal: 'BQ', date: '20261217', numero: 'R-2026-004',
+    compte: '512001', libelle: 'Remise R-2026-004', montant: 3210.83, sens: 'D',
+    nom: 'Chèques — remise d’Élodie' });
+  assert.equal(l.length, 142);
+  assert.equal(l.slice(15, 23), ' '.repeat(8), 'pas de date d\u2019échéance');
+  assert.equal(l.slice(23, 35), 'R-2026-004  ', 'pièce sur 12, cadrée à gauche');
+  assert.equal(l.slice(35, 46), '512001     ', 'compte sur 11');
+  assert.equal(l.slice(46, 71), 'Remise R-2026-004'.padEnd(25));
+  assert.equal(l.slice(71, 84), '0000003210,83');
+  assert.equal(l.slice(85, 103), ' '.repeat(18), 'pointage et analytique vides');
+  assert.equal(l.slice(103, 137), "Chèques - remise d'Élodie".padEnd(34), 'caractères typographiques ramenés au latin-1');
+  assert.equal(l.slice(137), 'O2003');
+  assert.ok(/^[\x00-\xff]*$/.test(l), 'aucun caractère hors ISO-8859-1');
+});
+
+test('EXPORT CIEL — la période des paiements tient dans le libellé', () => {
+  const { libPeriode } = require('../lib/export-compta');
+  assert.equal(libPeriode('2026-12-01', '2026-12-17'), 'Paiements 01/12-17/12/26');
+  assert.equal(libPeriode('2026-12-05', '2026-12-05'), 'Paiements 05/12/2026');
+  assert.ok(libPeriode('2026-11-28', '2026-12-31').length <= 25);
+});
+
 test('EXPORT — un montant négatif bascule au débit (contrepassation)', () => {
   const mt = -330;
   const sens = mt >= 0 ? 'C' : 'D';

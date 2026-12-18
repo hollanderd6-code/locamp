@@ -122,7 +122,10 @@ function exporterCompta(format) {
     return;
   }
   const q = '?debut=' + encodeURIComponent(debut) + '&fin=' + encodeURIComponent(fin);
-  if (format === 'fec') telechargerExport('/api/compta/fec' + q, 'FEC_' + fin + '.txt');
+  if (format === 'ciel') {
+    const per = debut.slice(0, 7) === fin.slice(0, 7) ? debut.slice(0, 7) : debut + '_' + fin;
+    telechargerExport('/api/compta/export-logiciel' + q, 'XIMPORT_' + per + '.TXT');
+  } else if (format === 'fec') telechargerExport('/api/compta/fec' + q, 'FEC_' + fin + '.txt');
   else telechargerExport('/api/compta/export.csv' + q, 'ecritures_' + debut + '_' + fin + '.csv');
 }
 const API = window.LOCAMP_API || '';   // '' en web (relatif) ; URL Render absolue en app mobile
@@ -665,7 +668,7 @@ function chargerPdfJs() {
   });
 }
 
-const routes = { dashboard: vueDashboard, carte: vueCarte, residents: vueResidents, emplacements: vueEmplacements, contrats: vueContrats, factures: vueFactures, reglements: vueReglements, impayes: vueImpayes, compteurs: vueCompteurs, messagerie: vueMessagerie, compta: vueCompta, signatures: vueSignatures, parametres: vueParametres, administration: vueAdministration,
+const routes = { dashboard: vueDashboard, carte: vueCarte, residents: vueResidents, emplacements: vueEmplacements, contrats: vueContrats, factures: vueFactures, reglements: vueReglements, impayes: vueImpayes, compteurs: vueCompteurs, messagerie: vueMessagerie, compta: vueCompta, remises: vueRemises, signatures: vueSignatures, parametres: vueParametres, administration: vueAdministration,
   equipe: vueEquipe, stock: vueStock, 'equipe-messages': vueEquipeMessages, salaries: vueSalaries, caisse: vueCaisse, 'mes-messages': vueMesMessages };
 /* ---- Menu a 8 entrees ----
    Chaque entree du menu regroupe des ecrans voisins, presentes en onglets
@@ -674,7 +677,7 @@ const routes = { dashboard: vueDashboard, carte: vueCarte, residents: vueResiden
 const GROUPES_NAV = {
   carte: [['carte', 'Plan'], ['emplacements', 'Emplacements']],
   residents: [['residents', 'Résidents'], ['contrats', 'Contrats'], ['signatures', 'Signatures']],
-  factures: [['factures', 'Factures'], ['reglements', 'Règlements'], ['impayes', 'Impayés']],
+  factures: [['factures', 'Factures'], ['reglements', 'Règlements'], ['remises', 'Remises en banque'], ['impayes', 'Impayés']],
   parametres: [['parametres', 'Camping'], ['administration', 'Utilisateurs', 'admin']],
   equipe: [['equipe', 'Ventes'], ['stock', 'Stock'], ['equipe-messages', 'Messages'], ['salaries', 'Salariés']],
 };
@@ -2918,36 +2921,7 @@ window.supprimerPrestation = async (pid, residentId) => {
   catch (err) { toast(err.message, true); }
 };
 
-window.encaisserClient = async (id) => {
-  const [{ moyens }, { factures }] = await Promise.all([
-    api('/api/moyens-paiement').catch(() => ({ moyens: [] })),
-    api('/api/factures?resident_id=' + encodeURIComponent(id)).catch(() => ({ factures: [] })),
-  ]);
-  const ouvertes = (factures || []).filter((f) => facReste(f) > 0.005);
-  const du = Math.round(ouvertes.reduce((t, f) => t + facReste(f), 0) * 100) / 100;
-  openDrawer(`
-    <h2>Encaisser un paiement</h2>
-    <p class="muted" style="margin-top:4px">${du > 0
-      ? `Reste dû : <strong style="color:var(--encre)">${eur(du)}</strong> sur ${ouvertes.length} facture${ouvertes.length > 1 ? 's' : ''}.`
-      : 'Aucune facture en attente : le paiement sera gardé en avance sur le compte.'}</p>
-    <form id="f-enc" class="form-grid" style="margin-top:14px">
-      <label>Moyen de paiement<select name="mode">${
-        moyens.length ? moyens.map((m) => `<option value="${esc(m.code)}">${esc(m.libelle)}</option>`).join('')
-                      : '<option value="espece">Espèces</option><option value="cheque">Chèque</option>'
-      }</select></label>
-      <label>Montant (€) *<input name="montant" type="number" step="0.01" min="0.01" required value="${du > 0 ? du.toFixed(2) : ''}"></label>
-      <label class="full">Référence<input name="reference" placeholder="n° chèque, libellé virement…"></label>
-      <div class="full"><button class="btn btn-primary btn-block">Encaisser</button>
-        <p class="muted" style="margin:8px 0 0;font-size:12px">Le lettrage se fait tout seul, de la facture la plus ancienne à la plus récente.</p></div>
-    </form>`);
-  $('#f-enc').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const body = Object.fromEntries(new FormData(e.target).entries());
-    body.montant = Number(body.montant); body.resident_id = id;
-    try { await api('/api/reglements', { method: 'POST', body }); closeDrawer(); toast('Paiement encaissé et lettré'); route(); }
-    catch (err) { toast(err.message, true); }
-  });
-};
+window.encaisserClient = (id) => encaisserRapide(id);
 /* --- Facturation récurrente : loyer + lignes du "montant type" (sur le RÉSIDENT) --- */
 window.formFacturation = async (residentId) => {
   const cfg = await api('/api/factures/config/' + residentId).catch(() => ({ facturation: {} }));
@@ -7077,93 +7051,168 @@ function majFicheReglement() {
 }
 
 /* ---- Saisie : au tiroir, avec les memes garde-fous qu'avant ---- */
-window.formReglement = () => {
-  const { rmap, mlib, typeParCode, reglements } = REG_CACHE;
-  const residents = Object.entries(rmap)
-    .sort((a, b) => String(a[1]).localeCompare(String(b[1]), 'fr'));
-  const codes = Object.keys(typeParCode);
+window.formReglement = () => encaisserRapide();
+
+/* ==================== ENCAISSEMENT RAPIDE ====================
+   Un client se présente au comptoir : on tape deux lettres de son nom (ou
+   son emplacement), on voit tout de suite ce qu'il doit, le montant est déjà
+   rempli, on touche le moyen de paiement, « Encaisser ». Le lettrage se fait
+   tout seul, de la facture la plus ancienne à la plus récente.
+   Le même tiroir sert partout : accueil, Règlements, fiche, Impayés, Compta. */
+window.encaisserRapide = async (residentId) => {
+  let residents, moyens, emps;
+  try {
+    [{ residents }, { moyens }, { emplacements: emps }] = await Promise.all([
+      api('/api/residents'),
+      api('/api/moyens-paiement').catch(() => ({ moyens: [] })),
+      api('/api/emplacements').catch(() => ({ emplacements: [] })),
+    ]);
+  } catch (e) { toast(e.message, true); return; }
+  const empNum = {}; (emps || []).forEach((e) => { empNum[e.id] = e.numero; });
+  const actifsMoyens = (moyens || []).filter((m) => m.actif !== false);
+  const listeMoyens = actifsMoyens.length ? actifsMoyens
+    : [{ code: 'espece', libelle: 'Espèces', type: 'espece' }, { code: 'cheque', libelle: 'Chèque', type: 'cheque', remisable: true }];
+  const nomDe = (r) => `${r.nom || ''}${r.prenom ? ' ' + r.prenom : ''}`.trim();
+  const tous = (residents || []).slice().sort((x, y) => nomDe(x).localeCompare(nomDe(y), 'fr', { sensitivity: 'base' }));
+  let choisi = residentId ? tous.find((r) => r.id === residentId) || null : null;
+  let mode = (listeMoyens[0] || {}).code;
+  const aujourdhui = new Date().toLocaleDateString('sv-SE');
 
   openDrawer(`
     <h2>Encaisser un paiement</h2>
-    <p class="muted" style="margin-top:4px">Le règlement est lettré automatiquement sur les factures dues du résident, de la plus ancienne à la plus récente.</p>
-    <form id="f-reg" class="form-grid" style="margin-top:12px">
-      ${/* Sans option vide, un <select required> est considere rempli par le
-           navigateur : valider sans y toucher enregistrait le paiement au nom
-           du PREMIER resident de la liste, avec lettrage automatique. */''}
-      <label class="full">Résident *<select name="resident_id" required>
-        <option value="">— choisir —</option>
-        ${residents.map(([id, nom]) => `<option value="${id}">${esc(nom)}</option>`).join('')}</select></label>
-      <label>Moyen de paiement *<select name="mode" required>
-        ${codes.length
-  ? codes.map((c) => `<option value="${esc(c)}">${esc(mlib[c] || c)}</option>`).join('')
-  : '<option value="espece">Espèces</option><option value="cheque">Chèque</option>'}
-      </select></label>
-      <label>Montant (€) *<input name="montant" type="number" step="0.01" required autofocus></label>
-      <label class="full"><span id="reg-ref-label">Référence</span><input name="reference" id="reg-ref"></label>
-      <div class="full"><button class="btn btn-primary btn-block">Encaisser</button></div>
-    </form>
-    ${codes.length ? '' : '<p class="muted" style="font-size:12px">Moyens de paiement par défaut — configurez-les dans Administration.</p>'}`);
+    <form id="f-enc" style="margin-top:14px;display:flex;flex-direction:column;gap:14px" autocomplete="off">
+      <div id="enc-qui"></div>
+      <div id="enc-du"></div>
+      <div>
+        <div class="enc-lab">Moyen de paiement</div>
+        <div id="enc-modes" class="enc-modes">${listeMoyens.map((m) => `
+          <button type="button" class="enc-mode" data-code="${esc(m.code)}">${esc(m.libelle)}</button>`).join('')}</div>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 150px;gap:10px">
+        <label style="margin:0">Montant (€) *<input name="montant" type="number" step="0.01" min="0.01" inputmode="decimal" required
+          style="font-size:20px;font-weight:600;font-variant-numeric:tabular-nums"></label>
+        <label style="margin:0">Date<input name="date_reglement" type="date" value="${aujourdhui}" max="${aujourdhui}"></label>
+      </div>
+      <label style="margin:0"><span id="enc-ref-lab">Référence</span><input name="reference" id="enc-ref"></label>
+      <p id="enc-info" class="muted" style="margin:-6px 0 0;font-size:12.5px"></p>
+      <button class="btn btn-primary btn-block" style="padding:13px;font-size:15px" id="enc-ok">Encaisser</button>
+      <label style="display:flex;flex-direction:row;align-items:center;justify-content:center;gap:8px;margin:0;font-size:13px;text-transform:none;letter-spacing:0;font-weight:500">
+        <input type="checkbox" id="enc-suite" style="width:16px;height:16px"> Enchaîner avec un autre client</label>
+    </form>`);
+  const form = $('#f-enc');
 
-  /* Le libelle de la reference suit le TYPE du moyen choisi. */
-  const majChampRef = () => {
-    const champ = $('#reg-ref');
-    const lab = $('#reg-ref-label');
-    const form = $('#f-reg');
-    if (!champ || !lab || !form) return;
-    const r = regleRef(typeParCode[form.mode?.value]);
-    lab.innerHTML = esc(r.aide) + (r.requis ? ' *' : '');
-    champ.placeholder = r.exemple;
-    champ.required = r.requis;
+  const majModes = () => {
+    form.querySelectorAll('.enc-mode').forEach((b) => b.classList.toggle('on', b.dataset.code === mode));
+    const m = listeMoyens.find((x) => x.code === mode) || {};
+    const r = regleRef(m.type || mode);
+    $('#enc-ref-lab').innerHTML = esc(r.aide) + (r.requis ? ' *' : '');
+    $('#enc-ref').placeholder = r.exemple; $('#enc-ref').required = r.requis;
+    $('#enc-info').textContent = (m.remisable || (!actifsMoyens.length && mode === 'cheque'))
+      ? 'Il ira dans la prochaine remise en banque (Facturation › Remises en banque).' : '';
   };
-  $('#f-reg').mode?.addEventListener('change', majChampRef);
-  majChampRef();
+  form.querySelector('#enc-modes').addEventListener('click', (e) => {
+    const b = e.target.closest('.enc-mode'); if (!b) return;
+    mode = b.dataset.code; majModes();
+  });
 
-  $('#f-reg').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const body = Object.fromEntries(new FormData(e.target).entries());
-    body.montant = Number(body.montant);
-    if (!body.resident_id) { toast('Choisissez le résident.', true); return; }
-    if (!(body.montant > 0)) { toast('Le montant doit être supérieur à zéro.', true); return; }
-
-    /* Refait ici et pas seulement par l'attribut required : changer le
-       moyen apres avoir saisi la reference ne doit pas passer entre les
-       mailles. Sans reference, un cheque ou un virement est introuvable
-       au rapprochement bancaire. */
-    const regle = regleRef(typeParCode[body.mode]);
-    if (regle.requis && !String(body.reference || '').trim()) {
-      const nom = (mlib[body.mode] || lib(body.mode) || 'ce moyen').toLowerCase();
-      toast(regle.aide + ' obligatoire pour un paiement par ' + nom
-        + ' : sans elle, l\u2019encaissement ne pourra pas être retrouvé au rapprochement bancaire.', true);
-      $('#reg-ref')?.focus();
+  const majQui = async () => {
+    const zone = $('#enc-qui'), du = $('#enc-du');
+    if (!choisi) {
+      zone.innerHTML = `<div class="enc-lab">Client</div>
+        <input id="enc-q" placeholder="Nom, prénom ou n° d'emplacement" style="width:100%;font-size:15px" autofocus>
+        <div id="enc-res" class="enc-res"></div>`;
+      du.innerHTML = '';
+      const q = $('#enc-q');
+      const filtre = () => {
+        const s = q.value.trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+        const hits = tous.filter((r) => {
+          if (!s) return Number(r.solde || 0) > 0.005 && r.actif !== false;
+          const h = `${nomDe(r)} ${r.prenom || ''} ${r.nom || ''} ${empNum[r.emplacement_id] || ''} ${r.compte_comptable || ''}`
+            .toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+          return h.includes(s);
+        }).slice(0, 8);
+        $('#enc-res').innerHTML = (!s && hits.length ? '<div class="muted" style="font-size:12px;padding:6px 2px">Ils vous doivent quelque chose :</div>' : '')
+          + hits.map((r) => `<button type="button" class="enc-hit" data-id="${r.id}">
+            <span><strong>${esc(nomDe(r))}</strong>${r.emplacement_id && empNum[r.emplacement_id] ? ` <span class="muted">· ${esc(empNum[r.emplacement_id])}</span>` : ''}</span>
+            <span style="font-variant-numeric:tabular-nums;${Number(r.solde) > 0.005 ? 'color:var(--rouge);font-weight:600' : 'color:var(--brume)'}">${Number(r.solde) > 0.005 ? eur(r.solde) : 'à jour'}</span></button>`).join('')
+          || (s ? '<p class="muted" style="font-size:13px">Aucun client trouvé.</p>' : '');
+      };
+      q.addEventListener('input', filtre);
+      q.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') { e.preventDefault(); const h = $('#enc-res .enc-hit'); if (h) h.click(); }
+      });
+      $('#enc-res').addEventListener('click', (e) => {
+        const h = e.target.closest('.enc-hit'); if (!h) return;
+        choisi = tous.find((r) => r.id === h.dataset.id); majQui();
+      });
+      filtre(); setTimeout(() => q.focus(), 30);
       return;
     }
+    zone.innerHTML = `<div class="enc-lab">Client</div>
+      <div class="enc-choisi"><span><strong>${esc(nomDe(choisi))}</strong>${empNum[choisi.emplacement_id] ? ` <span class="muted">· emplacement ${esc(empNum[choisi.emplacement_id])}</span>` : ''}</span>
+      ${residentId ? '' : '<button type="button" class="btn btn-ghost btn-sm" id="enc-chg">Changer</button>'}</div>`;
+    $('#enc-chg')?.addEventListener('click', () => { choisi = null; form.montant.value = ''; majQui(); });
+    du.innerHTML = '<p class="muted" style="margin:0">Chargement…</p>';
+    let factures = [];
+    try { ({ factures } = await api('/api/factures?resident_id=' + encodeURIComponent(choisi.id))); } catch { /* affichage minimal */ }
+    const ouvertes = (factures || []).filter((f) => facReste(f) > 0.005)
+      .sort((x, y) => String(x.date_emission).localeCompare(String(y.date_emission)));
+    const solde = Number(choisi.solde || 0);
+    const reprise = Math.round((solde - ouvertes.reduce((s, f) => s + facReste(f), 0)) * 100) / 100;
+    du.innerHTML = solde > 0.005 ? `
+      <div class="enc-du">
+        <div style="display:flex;justify-content:space-between;align-items:baseline">
+          <span>Reste dû</span><strong style="font-size:18px;color:var(--rouge)">${eur(solde)}</strong></div>
+        ${ouvertes.map((f) => `<div class="enc-fac"><span>${esc(f.numero || 'Facture')} <span class="muted">· ${dfr(f.date_emission)}</span></span><span>${eur(facReste(f))}</span></div>`).join('')}
+        ${reprise > 0.005 ? `<div class="enc-fac"><span>Solde repris de l’ancien logiciel</span><span>${eur(reprise)}</span></div>` : ''}
+      </div>`
+      : `<div class="enc-du" style="color:var(--brume)">${solde < -0.005 ? `Déjà ${eur(-solde)} d’avance sur son compte.` : 'Rien à payer : le paiement sera gardé en avance sur son compte.'}</div>`;
+    if (!form.montant.value && solde > 0.005) form.montant.value = solde.toFixed(2);
+    setTimeout(() => { form.montant.focus(); form.montant.select(); }, 30);
+  };
 
-    /* Meme montant, meme jour, meme resident, meme moyen : peut-etre deux
-       versements reels, peut-etre une double saisie. On ne bloque pas — on
-       force le regard, parce qu'apres lettrage la correction demande
-       d'annuler un reglement deja impute sur des factures. */
-    const aujourdhui = new Date().toISOString().slice(0, 10);
-    const doublonProbable = (reglements || []).some((g) => g.resident_id === body.resident_id
-      && String(g.date_reglement).slice(0, 10) === aujourdhui
-      && Math.abs(Number(g.montant) - body.montant) < 0.005
-      && String(g.mode) === String(body.mode));
-    if (doublonProbable) {
-      const ok = await askConfirm(
-        'Un paiement de ' + eur(body.montant) + ' a déjà été enregistré aujourd\u2019hui pour '
-        + (rmap[body.resident_id] || 'ce résident') + ', avec le même moyen.\n\n'
-        + 'S\u2019agit-il bien d\u2019un second versement ?'
-      );
-      if (!ok) return;
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!choisi) { toast('Choisissez d’abord le client.', true); $('#enc-q')?.focus(); return; }
+    const body = { resident_id: choisi.id, mode, montant: Number(form.montant.value),
+      reference: form.reference.value.trim() || undefined, date_reglement: form.date_reglement.value || undefined };
+    if (!(body.montant > 0)) { toast('Le montant doit être supérieur à zéro.', true); return; }
+    const m = listeMoyens.find((x) => x.code === mode) || {};
+    const regle = regleRef(m.type || mode);
+    if (regle.requis && !body.reference) {
+      toast(regle.aide + ' obligatoire pour ' + String(m.libelle || mode).toLowerCase()
+        + ' : sans elle, le paiement ne pourra pas être retrouvé sur le relevé bancaire.', true);
+      $('#enc-ref').focus(); return;
     }
-
+    // Même client, même jour, même montant, même moyen : double saisie probable.
+    try {
+      const { reglements } = await api('/api/reglements?resident_id=' + encodeURIComponent(choisi.id));
+      const jour = body.date_reglement || aujourdhui;
+      if ((reglements || []).some((g) => g.resident_id === choisi.id && String(g.date_reglement).slice(0, 10) === jour
+        && Math.abs(Number(g.montant) - body.montant) < 0.005 && g.mode === mode)) {
+        if (!await askConfirm(`Un paiement de ${eur(body.montant)} a déjà été enregistré ce jour-là pour ${nomDe(choisi)}, avec le même moyen.\n\nS’agit-il bien d’un second versement ?`)) return;
+      }
+    } catch { /* contrôle de confort : on n'empêche pas l'encaissement */ }
+    $('#enc-ok').disabled = true;
     try {
       const { reglement } = await api('/api/reglements', { method: 'POST', body });
-      closeDrawer();
-      toast('Paiement enregistré et lettré');
+      toast(`${eur(body.montant)} encaissés — ${nomDe(choisi)}`);
       if (reglement && reglement.id) REG_SEL = reglement.id;
+      if ($('#enc-suite').checked) {
+        choisi.solde = Math.round((Number(choisi.solde || 0) - body.montant) * 100) / 100;
+        choisi = null; residentId = null;
+        form.montant.value = ''; form.reference.value = '';
+        $('#enc-ok').disabled = false;
+        majQui();
+        return;
+      }
+      closeDrawer();
       route();
-    } catch (err) { toast(err.message, true); }
+    } catch (err) { toast(err.message, true); $('#enc-ok').disabled = false; }
   });
+
+  majModes();
+  majQui();
 };
 
 async function vueReglements() {
@@ -7222,70 +7271,92 @@ async function vueReglements() {
       </div>
       <div id="reg-fiche" class="duo-fiche" style="flex:1;min-width:0;background:var(--ivoire)"></div>
     </div>
-    <div id="remises-zone"></div>`;
+    <div id="remises-resume"></div>`;
 
   majListeReglements();
   majFicheReglement();
-  chargerRemises();
-  if (_ouvrirEncaissement) { _ouvrirEncaissement = false; formReglement(); }
+  api('/api/remises').then(({ en_attente }) => {
+    const n = (en_attente || []).length;
+    const z = $('#remises-resume');
+    if (!z || !n) return;
+    const tot = en_attente.reduce((s, c) => s + Number(c.montant || 0), 0);
+    z.innerHTML = `<div class="card" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+      <span><strong>${n} titre${n > 1 ? 's' : ''} à remettre en banque</strong> <span class="muted">· ${eur(tot)}</span></span>
+      <a class="btn btn-primary btn-sm" href="#/remises">Faire la remise en banque</a></div>`;
+  }).catch(() => {});
 }
 
-/* « Encaisser un paiement » depuis l'accueil : le formulaire a besoin des
-   listes chargees par l'ecran Reglements, on y passe donc d'abord. */
-let _ouvrirEncaissement = false;
-window.allerEncaisser = () => {
-  _ouvrirEncaissement = true;
-  if (location.hash === '#/reglements') route(); else location.hash = '#/reglements';
-};
+window.allerEncaisser = () => encaisserRapide();
 
-// Remises en banque : un bordereau par moyen de paiement (chèques ≠ ANCV).
+/* ==================== REMISES EN BANQUE ====================
+   Comme au guichet : on choisit le moyen (chèques, ANCV, espèces…), on
+   coche ce qu'on dépose — tout est coché d'office — le total se met à jour,
+   on indique la banque et la date, et le bordereau est prêt à imprimer.
+   Un bordereau = un seul moyen de paiement. */
+let REM_MOYEN = null;
+let REM_LIMITE = '';
+async function vueRemises() {
+  $('#main').innerHTML = `
+    <div class="page-head"><div><h1>Remises en banque</h1>
+      <div class="muted" style="font-size:13.5px;margin-top:4px">Chèques et autres titres reçus, à déposer à la banque avec leur bordereau.</div></div>
+      <button class="btn btn-ghost" data-act="encaisserRapide">Encaisser un paiement</button></div>
+    <div id="remises-zone"><p class="muted">Chargement…</p></div>`;
+  chargerRemises();
+}
+
 async function chargerRemises() {
   const zone = $('#remises-zone');
   if (!zone) return;
   try {
-    const { moyens, en_attente, remises } = await api('/api/remises');
-
-    // regroupement des règlements en attente par moyen
+    const [{ moyens, en_attente, remises }, campRes] = await Promise.all([
+      api('/api/remises'), api('/api/camping').catch(() => ({})),
+    ]);
+    const params = (campRes.camping || {}).parametres || {};
+    const banqueDefaut = params.remise_banque || params.banque || (params.rib || {}).banque || '';
     const parMoyen = {};
     (en_attente || []).forEach((c) => { (parMoyen[c.mode] ||= []).push(c); });
+    const avecTitres = (moyens || []).filter((m) => (parMoyen[m.code] || []).length);
+    if (!REM_MOYEN || !(parMoyen[REM_MOYEN] || []).length) REM_MOYEN = (avecTitres[0] || (moyens || [])[0] || {}).code;
+    const m = (moyens || []).find((x) => x.code === REM_MOYEN) || { code: REM_MOYEN, libelle: REM_MOYEN };
+    const tousTitres = parMoyen[REM_MOYEN] || [];
+    const list = REM_LIMITE ? tousTitres.filter((c) => String(c.date_reglement).slice(0, 10) <= REM_LIMITE) : tousTitres;
+    const aujourdhui = new Date().toLocaleDateString('sv-SE');
 
-    const blocsAttente = (moyens || []).map((m) => {
-      const list = parMoyen[m.code] || [];
-      if (!list.length) return '';
-      const total = list.reduce((s, c) => s + Number(c.montant), 0);
-      return `
-      <div class="card">
-        <div class="card-actions">
-          <h2>${esc(m.libelle)} à remettre <span class="map-count">${list.length}</span></h2>
-          <button class="btn btn-primary btn-sm" data-act="creerRemise" data-a1="${esc(m.code)}" data-a2="${esc(m.libelle)}">Créer le bordereau</button>
-        </div>
-        <table><thead><tr><th></th><th>Date</th><th>Tireur</th><th>Référence</th><th class="right">Montant</th></tr></thead>
-        <tbody>${list.map((c) => `<tr>
-          <td><input type="checkbox" class="chk-remise" data-moyen="${esc(m.code)}" value="${c.id}" checked></td>
-          <td class="muted">${dfr(c.date_reglement)}</td><td>${esc(c.tireur)}</td>
-          <td class="muted">${esc(c.reference || '—')}</td>
-          <td class="right"><strong>${eur(c.montant)}</strong></td></tr>`).join('')}</tbody>
-        <tfoot><tr><td colspan="4" class="right muted">Total sélectionnable</td>
-          <td class="right"><strong>${eur(total)}</strong></td></tr></tfoot></table>
-      </div>`;
+    const onglets = (moyens || []).map((x) => {
+      const n = (parMoyen[x.code] || []).length;
+      return `<button class="enc-mode${x.code === REM_MOYEN ? ' on' : ''}" data-act="remChoisirMoyen" data-a1="${esc(x.code)}">${esc(x.libelle)} <span class="map-count">${n}</span></button>`;
     }).join('');
 
     const badgeStatut = (s) => s === 'encaissee'
       ? '<span class="badge reglee">encaissée</span>'
       : s === 'annulee' ? '<span class="badge annulee">annulée</span>'
-      : '<span class="badge emise">remise</span>';
+      : '<span class="badge emise">déposée</span>';
 
     zone.innerHTML = `
-      ${blocsAttente || `<div class="card"><p class="muted" style="margin:0">Aucun règlement en attente de remise${(() => {
-        /* Le message énumérait « chèques, ANCV » en dur, alors que « se remet en
-           banque » est une case à cocher par moyen dans Administration : un
-           camping peut y mettre les espèces, et la remise R-2026-001 le prouve.
-           On nomme donc ce qui est réellement configuré. */
-        const noms = (moyens || []).filter((m) => m.remisable).map((m) => m.libelle);
-        return noms.length ? ' (' + noms.join(', ') + ')' : '';
-      })()}.</p></div>`}
       <div class="card">
-        <h2>Remises en banque</h2>
+        <div class="enc-modes" style="margin-bottom:14px">${onglets}</div>
+        ${tousTitres.length ? `
+        <div class="toolbar" style="margin-bottom:12px;align-items:end;flex-wrap:wrap;gap:10px">
+          <label style="margin:0">Reçus jusqu’au<input type="date" id="rem-limite" value="${esc(REM_LIMITE)}" max="${aujourdhui}"></label>
+          <label style="margin:0">Banque<input id="rem-banque" value="${esc(banqueDefaut)}" placeholder="ex. CIC" style="width:160px"></label>
+          <label style="margin:0">Date du dépôt<input type="date" id="rem-date" value="${aujourdhui}"></label>
+        </div>
+        <table><thead><tr><th style="width:34px"><input type="checkbox" id="rem-tout" checked title="Tout cocher / décocher"></th>
+          <th>Reçu le</th><th>Client</th><th>Référence</th><th class="right">Montant</th></tr></thead>
+        <tbody>${list.map((c) => `<tr>
+          <td><input type="checkbox" class="chk-remise" value="${c.id}" data-montant="${Number(c.montant)}" checked></td>
+          <td class="muted">${dfr(c.date_reglement)}</td><td>${esc(c.tireur)}</td>
+          <td class="muted">${esc(c.reference || '—')}</td>
+          <td class="right"><strong>${eur(c.montant)}</strong></td></tr>`).join('')
+          || '<tr><td colspan="5" class="muted">Rien de reçu avant cette date.</td></tr>'}</tbody></table>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:14px;gap:12px;flex-wrap:wrap">
+          <span id="rem-total" style="font-size:15px"></span>
+          <button class="btn btn-primary" data-act="creerRemise" data-a1="${esc(m.code)}" data-a2="${esc(m.libelle)}">Créer le bordereau et l’imprimer</button>
+        </div>` : `<p class="muted" style="margin:0">Aucun ${esc(String(m.libelle || 'titre').toLowerCase())} en attente de remise.${(moyens || []).length ? '' : ''}
+          <br><span style="font-size:12.5px">Les moyens qui se déposent en banque se règlent dans Réglages › Moyens de paiement (case « se remet en banque »).</span></p>`}
+      </div>
+      <div class="card">
+        <h2>Bordereaux déjà faits</h2>
         ${(remises || []).length ? `<table><thead><tr><th>N°</th><th>Date</th><th>Moyen</th><th>Banque</th><th>Titres</th><th class="right">Total</th><th>Statut</th><th></th></tr></thead>
         <tbody>${remises.map((r) => `<tr${r.statut === 'annulee' ? ' style="opacity:.6"' : ''}>
           <td><strong>${esc(r.numero)}</strong></td>
@@ -7295,25 +7366,43 @@ async function chargerRemises() {
           <td>${r.nb_cheques}</td>
           <td class="right">${eur(r.total)}</td>
           <td>${badgeStatut(r.statut)}${r.motif_annulation ? `<div class="muted" style="font-size:11px;margin-top:2px">${esc(r.motif_annulation)}</div>` : ''}</td>
-          <td class="right">
+          <td class="right" style="white-space:nowrap">
             <button class="btn btn-ghost btn-sm" data-act="pdfRemise" data-a1="${r.id}" data-a2="${esc(r.numero)}">Bordereau</button>
-            ${r.statut === 'remise' ? `<button class="btn btn-ghost btn-sm" data-act="encaisserRemise" data-a1="${r.id}">Marquer encaissée</button>` : ''}
+            ${r.statut === 'remise' ? `<button class="btn btn-ghost btn-sm" data-act="encaisserRemise" data-a1="${r.id}" title="Le montant apparaît sur le relevé bancaire">Vu sur le relevé</button>` : ''}
             ${r.statut !== 'annulee' ? `<button class="btn btn-ghost btn-sm" data-act="annulerRemise" data-a1="${r.id}" data-a2="${esc(r.numero)}" data-a3="${r.statut === 'encaissee'}" data-bool="3">Annuler</button>` : ''}
-          </td></tr>`).join('')}</tbody></table>` : '<p class="muted">Aucune remise.</p>'}
+          </td></tr>`).join('')}</tbody></table>` : '<p class="muted">Aucun bordereau pour l’instant.</p>'}
       </div>`;
+
+    const majTotal = () => {
+      const sel = [...zone.querySelectorAll('.chk-remise:checked')];
+      const tot = sel.reduce((s, x) => s + Number(x.dataset.montant || 0), 0);
+      const el = $('#rem-total');
+      if (el) el.innerHTML = `<strong>${sel.length}</strong> titre${sel.length > 1 ? 's' : ''} sélectionné${sel.length > 1 ? 's' : ''} · total <strong>${eur(tot)}</strong>`;
+      const tout = $('#rem-tout');
+      if (tout) tout.checked = sel.length === zone.querySelectorAll('.chk-remise').length;
+    };
+    zone.querySelectorAll('.chk-remise').forEach((x) => x.addEventListener('change', majTotal));
+    $('#rem-tout')?.addEventListener('change', (e) => {
+      zone.querySelectorAll('.chk-remise').forEach((x) => { x.checked = e.target.checked; }); majTotal();
+    });
+    $('#rem-limite')?.addEventListener('change', (e) => { REM_LIMITE = e.target.value; chargerRemises(); });
+    majTotal();
   } catch (e) {
     zone.innerHTML = `<p class="form-error">Remises : ${esc(e.message)}</p>`;
   }
 }
+window.remChoisirMoyen = (code) => { REM_MOYEN = code; chargerRemises(); };
 
 window.creerRemise = async (code, libelle) => {
-  const ids = [...document.querySelectorAll(`.chk-remise[data-moyen="${code}"]:checked`)].map((x) => x.value);
-  if (!ids.length) { toast('Sélectionnez au moins un titre', true); return; }
-  const banque = await askPrompt(`Banque pour ce bordereau ${libelle} (optionnel) :`) || undefined;
+  const ids = [...document.querySelectorAll('.chk-remise:checked')].map((x) => x.value);
+  if (!ids.length) { toast('Cochez au moins un titre', true); return; }
+  const banque = ($('#rem-banque')?.value || '').trim() || undefined;
+  const date_remise = $('#rem-date')?.value || undefined;
   try {
-    const { remise } = await api('/api/remises', { method: 'POST', body: { reglement_ids: ids, banque } });
-    toast(`Bordereau ${remise.numero} créé — ${ids.length} ${libelle.toLowerCase()}(s)`);
+    const { remise } = await api('/api/remises', { method: 'POST', body: { reglement_ids: ids, banque, date_remise } });
+    toast(`Bordereau ${remise.numero} créé (${libelle}, ${ids.length} titre${ids.length > 1 ? 's' : ''})`);
     chargerRemises();
+    pdfRemise(remise.id, remise.numero);
   } catch (e) { toast(e.message, true); }
 };
 
@@ -7692,15 +7781,27 @@ async function vueCompta() {
       <div class="compta-exercice">Exercice en cours
         <strong>${dfr(ex.debut)} → ${dfr(ex.fin)}</strong>${dm !== 1 ? '' : '<span class="muted"> (année civile)</span>'}</div></div>
 
-    
-    <div class="compta-duo" style="align-items:start">
-    <div class="card">
+    <div class="raccourcis">
+      <button class="raccourci" data-act="encaisserRapide"><span class="rc-ic">€</span><span><strong>Encaisser un paiement</strong><small>Un client vient payer</small></span></button>
+      <a class="raccourci" href="#/remises"><span class="rc-ic">⇩</span><span><strong>Remise en banque</strong><small>Chèques, ANCV à déposer</small></span></a>
+      <button class="raccourci" data-act="allerTva"><span class="rc-ic">%</span><span><strong>TVA du mois</strong><small>Sur les encaissements</small></span></button>
+      <button class="raccourci" data-act="exporterCiel"><span class="rc-ic">⇪</span><span><strong>Export Ciel Compta</strong><small>Écritures du mois dernier</small></span></button>
+    </div>
+
+    <div class="card" id="carte-tva">
       <div class="card-actions"><h2>TVA sur les encaissements</h2>
-        <div class="toolbar"><input id="tva-mois" type="month" value="${mois}">
-        <button class="btn btn-primary btn-sm" data-act="chargerTva">Calculer</button></div></div>
-      <p class="muted">TVA exigible au titre des paiements reçus sur le mois (régime des encaissements), ventilée par taux via le lettrage.</p>
+        <div class="toolbar" style="flex-wrap:wrap;gap:8px">
+          <label style="margin:0">Mois<input id="tva-mois" type="month" value="${mois}"></label>
+          <label style="margin:0" title="Paiement qui ne solde aucune facture (avance, versement libre) : à quel taux le compter ?">Paiements non lettrés<select id="tva-tnr">
+            <option value="">laissés à part</option><option value="10">comptés à 10 %</option><option value="20">comptés à 20 %</option><option value="0">comptés à 0 %</option></select></label>
+          <button class="btn btn-primary btn-sm" data-act="chargerTva">Calculer</button>
+          <button class="btn btn-ghost btn-sm" data-act="imprimerTva" id="tva-imprimer" style="display:none">Imprimer</button>
+        </div></div>
+      <p class="muted">La TVA due sur l’argent reçu dans le mois, taux par taux, d’après les factures que chaque paiement a soldées. Un paiement qui solde un report de l’année précédente (solde repris) ne donne pas lieu à TVA : elle a déjà été payée.</p>
       <div id="tva-resultat" style="margin-top:12px"></div>
     </div>
+
+    <div class="compta-duo" style="align-items:start">
 
     <div class="card">
       <div class="card-actions"><h2>Indexation des loyers</h2>
@@ -7740,12 +7841,19 @@ async function vueCompta() {
 
     <div class="card">
       <div class="card-actions"><h2>Exports comptables</h2></div>
-      <p class="muted">Exercice en cours, arrêté à aujourd'hui${ex.fin > aujourdhui ? ` — la clôture est prévue le ${dfr(ex.fin)}` : ''}. Modifiable ci-dessous.</p>
-      <div class="toolbar" style="margin-top:10px">
+      <p class="muted"><strong>Ciel Compta</strong> : le fichier XIMPORT (ventes jour par jour, banque par moyen de paiement et par bordereau de remise).
+        Dans Ciel : <em>Dossier › Importer</em>, format « Ciel (XIMPORT) ». Le <strong>FEC</strong> est le fichier à remettre à l’administration fiscale en cas de contrôle.</p>
+      <div class="toolbar" style="margin-top:10px;flex-wrap:wrap;gap:8px">
+        <button class="btn btn-ghost btn-sm" data-act="expPeriode" data-a1="mois-dernier">Mois dernier</button>
+        <button class="btn btn-ghost btn-sm" data-act="expPeriode" data-a1="ce-mois">Ce mois</button>
+        <button class="btn btn-ghost btn-sm" data-act="expPeriode" data-a1="exercice">Exercice</button>
+      </div>
+      <div class="toolbar" style="margin-top:10px;flex-wrap:wrap;gap:8px">
         <label style="margin:0">Du<input id="exp-debut" type="date" value="${ex.debut}"></label>
         <label style="margin:0">Au<input id="exp-fin" type="date" value="${finExportDefaut}"></label>
-        <button class="btn btn-primary" data-act="exporterCompta" data-a1="fec">Export FEC</button>
-        <button class="btn btn-ghost" data-act="exporterCompta" data-a1="csv">Écritures CSV</button>
+        <button class="btn btn-primary" data-act="exporterCompta" data-a1="ciel">Export Ciel Compta</button>
+        <button class="btn btn-ghost" data-act="exporterCompta" data-a1="fec">FEC</button>
+        <button class="btn btn-ghost" data-act="exporterCompta" data-a1="csv">CSV</button>
       </div>
     </div>
     </div>`;
@@ -7937,27 +8045,83 @@ window.attribuerComptes = async () => {
   } catch (e) { toast(e.message, true); }
 };
 
+/* Bornes d'un mois « AAAA-MM » : premier et dernier jour. */
+function bornesMois(m) {
+  const [y, mo] = m.split('-').map(Number);
+  return { debut: `${m}-01`, fin: `${m}-${String(new Date(y, mo, 0).getDate()).padStart(2, '0')}` };
+}
+const moisDecale = (n) => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() + n); return d.toLocaleDateString('sv-SE').slice(0, 7); };
+
+window.expPeriode = (quoi) => {
+  let b;
+  if (quoi === 'mois-dernier') b = bornesMois(moisDecale(-1));
+  else if (quoi === 'ce-mois') { b = bornesMois(moisDecale(0)); b.fin = new Date().toLocaleDateString('sv-SE'); }
+  else { const ex = exerciceCourant(EX_DM || 1); const auj = new Date().toLocaleDateString('sv-SE'); b = { debut: ex.debut, fin: ex.fin > auj ? auj : ex.fin }; }
+  $('#exp-debut').value = b.debut; $('#exp-fin').value = b.fin;
+  $('#exp-fin').dispatchEvent(new Event('change'));
+};
+// Raccourci : export Ciel du mois écoulé, en un clic.
+window.exporterCiel = () => {
+  const b = bornesMois(moisDecale(-1));
+  if ($('#exp-debut')) { $('#exp-debut').value = b.debut; $('#exp-fin').value = b.fin; }
+  telechargerExport(`/api/compta/export-logiciel?debut=${b.debut}&fin=${b.fin}`, `XIMPORT_${b.debut.slice(0, 7)}.TXT`);
+  toast('Export Ciel Compta de ' + new Date(b.debut + 'T12:00').toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' }) + ' téléchargé.');
+};
+window.allerTva = () => {
+  $('#carte-tva')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  chargerTva();
+};
+
+let TVA_DERNIER = null;
 window.chargerTva = async () => {
   const m = $('#tva-mois').value;
   if (!m) return;
-  const [y, mo] = m.split('-').map(Number);
-  const debut = `${m}-01`;
-  const fin = `${m}-${String(new Date(y, mo, 0).getDate()).padStart(2, '0')}`;
+  const { debut, fin } = bornesMois(m);
+  const tnr = $('#tva-tnr')?.value || '';
   const el = $('#tva-resultat');
   el.innerHTML = '<p class="muted">Calcul…</p>';
   try {
-    const d = await api(`/api/compta/tva-encaissements?debut=${debut}&fin=${fin}`);
-    const taux = Object.entries(d.par_taux).sort((a, b) => Number(b[0]) - Number(a[0]));
+    const d = await api(`/api/compta/tva-encaissements?debut=${debut}&fin=${fin}${tnr !== '' ? '&taux_non_reparti=' + tnr : ''}`);
+    TVA_DERNIER = d;
+    const taux = Object.keys(d.par_taux).map(Number).sort((a, b) => a - b);
+    const tauxCols = taux.length ? taux : [0, 10, 20];
+    const titreMois = new Date(debut + 'T12:00').toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
     el.innerHTML = `
-      <table><thead><tr><th>Taux</th><th class="right">Base HT encaissée</th><th class="right">TVA exigible</th><th class="right">TTC encaissé</th></tr></thead>
-      <tbody>${taux.map(([t, v]) => `<tr><td><strong>${t} %</strong></td>
-        <td class="right">${eur(v.base_ht)}</td><td class="right"><strong>${eur(v.tva)}</strong></td><td class="right">${eur(v.ttc)}</td></tr>`).join('')
-        || '<tr><td colspan="4" class="muted">Aucun encaissement sur la période.</td></tr>'}</tbody></table>
-      <div style="display:flex;justify-content:space-between;margin-top:12px;flex-wrap:wrap;gap:8px">
-        <span class="muted">${d.non_ventile > 0 ? `${eur(d.non_ventile)} encaissés non lettrés (TVA non ventilable) — lettrer les règlements concernés.` : 'Tous les encaissements sont lettrés.'}</span>
-        <strong>TVA exigible du mois : ${eur(d.total_tva_exigible)}</strong>
-      </div>`;
+      <div class="tva-impr-titre" style="display:none"><h2>TVA sur encaissements — ${esc(titreMois)}</h2></div>
+      <table class="tva-taux"><thead><tr><th>Taux</th><th class="right">TTC encaissé</th><th class="right">HT</th><th class="right">TVA due</th></tr></thead>
+      <tbody>${taux.map((t) => { const v = d.par_taux[t]; return `<tr><td><strong>${String(t).replace('.', ',')} %</strong></td>
+        <td class="right">${eur(v.ttc)}</td><td class="right">${eur(v.base_ht)}</td><td class="right"><strong>${eur(v.tva)}</strong></td></tr>`; }).join('')
+        || '<tr><td colspan="4" class="muted">Aucun encaissement sur le mois.</td></tr>'}</tbody>
+      ${taux.length ? `<tfoot><tr><td><strong>Total</strong></td><td class="right"><strong>${eur(d.total_ttc)}</strong></td>
+        <td class="right"><strong>${eur(d.total_ht)}</strong></td><td class="right"><strong>${eur(d.total_tva_exigible)}</strong></td></tr></tfoot>` : ''}</table>
+      <div style="display:flex;justify-content:space-between;margin-top:12px;flex-wrap:wrap;gap:8px;font-size:13px">
+        <span class="muted">Encaissé sur le mois : <strong>${eur(d.encaisse)}</strong>${d.reprises > 0.005 ? ` · dont ${eur(d.reprises)} qui soldent des reports (sans TVA)` : ''}${d.non_ventile > 0.005 ? ` · <span style="color:var(--laiton)">${eur(d.non_ventile)} non lettrés, laissés à part</span>` : ''}</span>
+        <strong style="font-size:15px">TVA à déclarer : ${eur(d.total_tva_exigible)}</strong>
+      </div>
+      ${(d.detail || []).length ? `
+      <details class="tva-detail" style="margin-top:14px"><summary style="cursor:pointer;font-weight:600">Détail du calcul (${d.detail.length} ligne${d.detail.length > 1 ? 's' : ''})</summary>
+        <div style="overflow:auto;margin-top:8px"><table style="font-size:12.5px"><thead><tr><th>Date</th><th>Client</th><th>Moyen</th><th>Pour</th><th class="right">Montant</th>
+          ${tauxCols.map((t) => `<th class="right">${String(t).replace('.', ',')} %</th>`).join('')}</tr></thead>
+        <tbody>${d.detail.map((x) => `<tr><td class="muted">${dfr(x.date)}</td><td>${esc(x.resident)}</td><td class="muted">${esc(x.mode_libelle || x.mode)}</td>
+          <td>${x.facture ? esc(x.facture) : `<span class="muted">${esc(x.libelle || '')}</span>`}</td><td class="right">${eur(x.montant)}</td>
+          ${tauxCols.map((t) => `<td class="right">${x.ventilation && x.ventilation[t] != null ? eur(x.ventilation[t]) : '<span class="muted">—</span>'}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
+      </details>` : ''}`;
+    $('#tva-imprimer').style.display = '';
   } catch (e) { el.innerHTML = `<p class="form-error">${esc(e.message)}</p>`; }
+};
+window.imprimerTva = () => {
+  const zone = $('#tva-resultat');
+  if (!zone || !TVA_DERNIER) return;
+  const w = window.open('', '_blank');
+  if (!w) { toast('Autorisez les fenêtres pour imprimer.', true); return; }
+  const clone = zone.cloneNode(true);
+  clone.querySelectorAll('details').forEach((x) => x.setAttribute('open', ''));
+  clone.querySelectorAll('.tva-impr-titre').forEach((x) => { x.style.display = ''; });
+  w.document.write(`<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>TVA sur encaissements</title>
+    <style>body{font:13px/1.4 -apple-system,system-ui,sans-serif;margin:24px;color:#1d2a24}table{border-collapse:collapse;width:100%;margin:8px 0}
+    th,td{border-bottom:1px solid #ddd;padding:5px 6px;text-align:left}.right{text-align:right}.muted{color:#777}summary{font-weight:600;margin-top:12px}</style>
+    </head><body><p class="muted">${esc((CAMPINGS.find((c) => c.id === ACTIVE_CAMPING) || {}).nom || '')}</p>${clone.innerHTML}</body></html>`);
+  w.document.close(); w.focus(); setTimeout(() => w.print(), 300);
 };
 
 /* ---------- go ---------- */

@@ -4,25 +4,31 @@ const { reglementsComptables } = require('./fiscal');
 const { chargerPlan: chargerPlanVent, ventilerLigne, compteTva } = require('./ventilation');
 
 /* ============================================================
-   Export comptable — format à colonnes fixes (142 car.), ISO-8859-1, CRLF.
-   Reproduit à l'octet près le fichier d'import du logiciel comptable.
+   Export comptable — format d'import Ciel Compta « XIMPORT » (Ciel > 2002,
+   Sage 50) : colonnes fixes de 142 caractères, ISO-8859-1, fin de ligne CRLF.
 
    Position  Larg.  Contenu
-   [  0:  5]   5    n° de pièce (rempli à gauche par des zéros)
+   [  0:  5]   5    n° de mouvement (une écriture équilibrée = un numéro)
    [  5:  7]   2    journal (VT = ventes, BQ = banque)
-   [  7: 15]   8    date AAAAMMJJ
-   [ 15: 26]  11    n° de facture (cadré à droite ; vide en ventilation/banque)
-   [ 26: 35]   9    espaces
-   [ 35: 43]   8    compte (cadré à gauche)
-   [ 43: 46]   3    espaces
-   [ 46: 71]  25    libellé (tronqué / complété)
-   [ 71: 84]  13    montant, zéros à gauche, virgule décimale
+   [  7: 15]   8    date d'écriture AAAAMMJJ
+   [ 15: 23]   8    date d'échéance (vide)
+   [ 23: 35]  12    n° de pièce (n° de facture, de remise…), cadré à gauche
+   [ 35: 46]  11    compte, cadré à gauche
+   [ 46: 71]  25    libellé de l'écriture
+   [ 71: 84]  13    montant, zéros à gauche, virgule décimale, toujours positif
    [ 84: 85]   1    sens : D (débit) ou C (crédit)
-   [ 85:103]  18    espaces
-   [103:142]  39    libellé long (nom du client / nature)
+   [ 85: 97]  12    n° de pointage (vide)
+   [ 97:103]   6    code analytique (vide)
+   [103:137]  34    libellé du compte (nom du client, nature du produit)
+   [137:142]   5    « O2003 » : montants en euros, format Ciel 2003
+
+   Les anciennes versions mettaient le n° de facture à cheval sur la date
+   d'échéance et s'arrêtaient au libellé : Ciel lisait alors une échéance
+   fantaisiste et ignorait la marque « euro ».
    ============================================================ */
 
-const LARG = { piece: 5, journal: 2, date: 8, numero: 11, compte: 8, libelle: 25, montant: 13, nom: 39 };
+const LARG = { piece: 5, journal: 2, date: 8, echeance: 8, numero: 12, compte: 11, libelle: 25, montant: 13, nom: 34 };
+const FIN_CIEL = 'O2003';
 
 // Plan comptable par défaut (surchargeable : parametres.compta)
 const PLAN_DEFAUT = {
@@ -59,22 +65,32 @@ function fmtMontant(n) {
   return s.padStart(LARG.montant, '0');
 }
 
-const cadreG = (s, n) => String(s || '').slice(0, n).padEnd(n);
-const cadreD = (s, n) => String(s || '').slice(0, n).padStart(n);
+/* Le fichier est en ISO-8859-1 : un caractère hors de ce jeu (apostrophe
+   typographique, « œ », tiret long, euro) deviendrait un octet quelconque.
+   On le remplace par son équivalent simple ; le reste perd ses accents
+   seulement s'il n'a pas d'équivalent latin-1. */
+const REMPL = { '\u2019': "'", '\u2018': "'", '\u201c': '"', '\u201d': '"', '\u2013': '-', '\u2014': '-',
+  '\u2026': '...', '\u0153': 'oe', '\u0152': 'OE', '\u20ac': 'EUR', '\u00a0': ' ', '\u202f': ' ' };
+function latin1(s) {
+  return String(s == null ? '' : s).replace(/[\r\n\t]+/g, ' ')
+    .replace(/[\u2018\u2019\u201c\u201d\u2013\u2014\u2026\u0153\u0152\u20ac\u00a0\u202f]/g, (c) => REMPL[c])
+    .replace(/[^\x00-\xff]/g, (c) => c.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\x00-\xff]/g, '?'));
+}
+const cadreG = (s, n) => latin1(s).slice(0, n).padEnd(n);
 
 function ligne({ piece, journal, date, numero = '', compte, libelle, montant, sens, nom = '' }) {
-  return String(piece).padStart(LARG.piece, '0')
+  return String(piece).padStart(LARG.piece, '0').slice(-LARG.piece)
     + cadreG(journal, LARG.journal)
     + date                                   // AAAAMMJJ, déjà 8 car.
-    + cadreD(numero, LARG.numero)
-    + ' '.repeat(9)
+    + ' '.repeat(LARG.echeance)
+    + cadreG(numero, LARG.numero)
     + cadreG(compte, LARG.compte)
-    + ' '.repeat(3)
     + cadreG(libelle, LARG.libelle)
     + fmtMontant(montant)
     + sens
     + ' '.repeat(18)
-    + cadreG(nom, LARG.nom);
+    + cadreG(nom, LARG.nom)
+    + FIN_CIEL;
 }
 
 const ymd = (d) => String(d).slice(0, 10).replace(/-/g, '');
@@ -83,6 +99,12 @@ const jjmmaaaa = (d) => {
   return `${j}/${m}/${a}`;
 };
 const r2 = (n) => Math.round(Number(n || 0) * 100) / 100;
+// « Paiements 01/12-17/12/26 » : la période entière tient dans les 25 caractères.
+function libPeriode(debut, fin) {
+  const d = jjmmaaaa(debut), f = jjmmaaaa(fin);
+  if (d === f) return `Paiements ${d}`;
+  return `Paiements ${d.slice(0, 5)}-${f.slice(0, 6)}${f.slice(8)}`;
+}
 
 // Ventilation d'une ligne de facture -> { compte, libelle }
 function ventiler(designation, plan) {
@@ -191,7 +213,29 @@ async function exportCompta(campingId, debut, fin) {
     }
   }
 
-  /* ---------- Journal de BANQUE : une pièce par moyen de paiement ---------- */
+  /* ---------- Journal de BANQUE ----------
+     Une pièce par moyen de paiement : chaque règlement au crédit du compte
+     client, puis la contrepartie au débit de la banque.
+     Pour un moyen qui se remet en banque (chèques, ANCV…), la contrepartie est
+     faite PAR BORDEREAU de remise, à sa date et sous son numéro : c'est la
+     ligne qui apparaît sur le relevé bancaire, donc celle que l'on pointe.
+     Les titres pas encore remis gardent une contrepartie commune. */
+  const remiseDe = {};   // reglement_id -> { numero, date }
+  const idsRegs = [...new Set((reglements || []).map((r) => r.id).filter(Boolean))];
+  if (idsRegs.length) {
+    try {
+      const { data: liens } = await supabase.from('reglements').select('id,remise_id')
+        .eq('camping_id', campingId).in('id', idsRegs).not('remise_id', 'is', null);
+      const idsRem = [...new Set((liens || []).map((l) => l.remise_id))];
+      if (idsRem.length) {
+        const { data: rems } = await supabase.from('remises_banque').select('id,numero,date_remise,statut')
+          .eq('camping_id', campingId).in('id', idsRem);
+        const rm = {}; (rems || []).forEach((x) => { if (x.statut !== 'annulee') rm[x.id] = x; });
+        (liens || []).forEach((l) => { if (rm[l.remise_id]) remiseDe[l.id] = rm[l.remise_id]; });
+      }
+    } catch (e) { /* sans remises : contrepartie par moyen, comme avant */ }
+  }
+
   const parMoyen = {};
   for (const r of (reglements || [])) (parMoyen[r.mode] ||= []).push(r);
 
@@ -200,15 +244,21 @@ async function exportCompta(campingId, debut, fin) {
     const regs = parMoyen[code].sort((a, b) => String(a.date_reglement).localeCompare(String(b.date_reglement)));
     const moyen = mmap[code] || { libelle: code, compte_comptable: null };
     const libMoyen = moyen.libelle || code;
-    let total = 0;
+    const groupes = {};   // clé de contrepartie -> { total, debut, fin, remise }
 
     for (const r of regs) {
       const cli = rmap[r.resident_id] || { nom: '—', compte: plan.compte_client_defaut };
-      total = r2(total + Number(r.montant));
+      // Une annulation se contrepasse avec le paiement qu'elle annule, hors remise.
+      const rem = !r.annulation && remiseDe[r.id];
+      const cle = rem ? 'R' + rem.numero : '-';
+      const g = (groupes[cle] ||= { total: 0, debut: r.date_reglement, fin: r.date_reglement, remise: rem || null });
+      g.total = r2(g.total + Number(r.montant));
+      if (String(r.date_reglement) > String(g.fin)) g.fin = r.date_reglement;
       // Pour un chèque, le libellé porte le n° du chèque (comme dans le fichier d'origine).
       const lib = (r.reference && /cheque|ancv/i.test(code)) ? String(r.reference) : libMoyen;
       out.push(ligne({
         piece, journal: plan.journal_banque, date: ymd(r.date_reglement),
+        numero: rem ? rem.numero : '',
         compte: cli.compte, libelle: r.annulation ? `Annulation ${lib}` : lib,
         // fmtMontant écrit la valeur absolue : le signe passe dans le sens
         montant: r.montant, sens: Number(r.montant) < 0 ? 'D' : 'C', nom: cli.nom,
@@ -216,17 +266,23 @@ async function exportCompta(campingId, debut, fin) {
     }
 
     // Contrepartie : total encaissé au débit de la banque.
-    const dernier = regs[regs.length - 1];
-    out.push(ligne({
-      piece, journal: plan.journal_banque, date: ymd(dernier.date_reglement),
-      compte: moyen.compte_comptable || plan.compte_banque,
-      libelle: `Paiements  ${jjmmaaaa(regs[0].date_reglement)} - `,
-      montant: total, sens: total < 0 ? 'C' : 'D', nom: libMoyen,
-    }));
+    for (const cle of Object.keys(groupes).sort()) {
+      const g = groupes[cle];
+      if (Math.abs(g.total) < 0.005) continue;
+      const remise = g.remise;
+      const dateCp = remise ? (remise.date_remise || g.fin) : g.fin;
+      out.push(ligne({
+        piece, journal: plan.journal_banque, date: ymd(dateCp),
+        numero: remise ? remise.numero : '',
+        compte: moyen.compte_comptable || plan.compte_banque,
+        libelle: remise ? `Remise ${remise.numero}` : libPeriode(g.debut, g.fin),
+        montant: g.total, sens: g.total < 0 ? 'C' : 'D', nom: libMoyen,
+      }));
+    }
   }
 
   const texte = out.map((l) => l).join('\r\n') + (out.length ? '\r\n' : '');
   return { buffer: Buffer.from(texte, 'latin1'), lignes: out.length, pieces: piece };
 }
 
-module.exports = { exportCompta, ligne, fmtMontant, ventiler, PLAN_DEFAUT };
+module.exports = { exportCompta, ligne, fmtMontant, ventiler, PLAN_DEFAUT, latin1, libPeriode };
