@@ -48,3 +48,24 @@ test('TVA ENCAISSEMENTS — le non lettré compté au taux choisi (comme « règ
   assert.equal(d.par_taux[10].ttc, 300);
   assert.equal(d.total_tva_exigible, 27.27);
 });
+
+test('TVA ENCAISSEMENTS — la bouteille de gaz payée seule l’est à 20 %, le loyer ensuite à 10 %', async () => {
+  const s = {
+    residents: [{ id: 'r1', camping_id: 'c1', nom: 'X' }],
+    factures: [{ id: 'f1', camping_id: 'c1', numero: 'F-9', total_ttc: 470,
+      lignes: [{ designation: 'Loyer', montant_ht: 400, taux_tva: 10 }, { designation: 'Bouteille de gaz', montant_ht: 25, taux_tva: 20 }] }],
+    reglements: [
+      { id: 'g1', camping_id: 'c1', resident_id: 'r1', mode: 'espece', montant: 30, date_reglement: '2026-11-05',
+        affectations: [{ facture_id: 'f1', montant: 30, lignes: [{ index: 1, montant: 30 }] }] },
+      { id: 'g2', camping_id: 'c1', resident_id: 'r1', mode: 'cb', montant: 440, date_reglement: '2026-12-05',
+        affectations: [{ facture_id: 'f1', montant: 440 }] },
+    ],
+  };
+  const nov = await appel(s, { debut: '2026-11-01', fin: '2026-11-30' });
+  assert.deepEqual(Object.keys(nov.par_taux), ['20']);
+  assert.equal(nov.par_taux[20].tva, 5);
+  assert.equal(nov.detail[0].libelle, 'Bouteille de gaz');
+  const dec = await appel(s, { debut: '2026-12-01', fin: '2026-12-31' });
+  assert.deepEqual(Object.keys(dec.par_taux), ['10'], 'le reste de la facture, c’est le loyer');
+  assert.equal(dec.par_taux[10].tva, 40);
+});

@@ -59,7 +59,8 @@ async function appliquerCredit(campingId, residentId, factureId = null) {
       if (f.reprise && String(r.date_reglement || '').slice(0, 10) <= f.depuis) continue;
       const m = r2(Math.min(credit, f.reste));
       const cle = f.reprise ? 'reprise_id' : 'facture_id';
-      const ex = aff.find((a) => a[cle] === f.id);
+      // Une affectation détaillée par ligne garde son détail : on en ajoute une autre à côté.
+      const ex = aff.find((a) => a[cle] === f.id && !(Array.isArray(a.lignes) && a.lignes.length));
       if (ex) ex.montant = r2(Number(ex.montant || 0) + m);
       else aff.push({ [cle]: f.id, montant: m });
       credit = r2(credit - m);

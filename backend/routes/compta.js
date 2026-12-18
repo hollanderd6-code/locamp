@@ -5,6 +5,7 @@ const { buildEcritures, toFEC, toCSV } = require('../lib/comptabilite');
 const { auth, campingScope, requireRole } = require('../middleware/auth');
 
 const { exportCompta } = require('../lib/export-compta');
+const { ttcLignes, poidsParTaux, affectationsDe } = require('../lib/lignes-paiement');
 const { chargerPlan, fusionner, ventilerLigne, ligneHt, DEFAUT: VENT_DEFAUT } = require('../lib/ventilation');
 
 const router = express.Router();
@@ -77,6 +78,12 @@ router.get('/tva-encaissements', requireRole('admin', 'comptabilite'), async (re
         .then((r) => r, () => ({ data: [] })),
     ]);
     if (e1) throw e1; if (e2) throw e2;
+    // Tous les règlements (toutes dates) : un paiement ligne à ligne, même
+    // d'un autre mois, change ce qui reste à ventiler sur sa facture.
+    let tousRegs = regs || [];
+    const { data: tr } = await supabase.from('reglements').select('id,affectations').eq('camping_id', req.activeCampingId)
+      .then((r) => r, () => ({ data: null }));
+    if (Array.isArray(tr)) tousRegs = tr;
     const fmap = {}; (factures || []).forEach((f) => { fmap[f.id] = f; });
     const rmap = {}; (residents || []).forEach((r) => { rmap[r.id] = r; });
     const mlib = {}; (moyens || []).forEach((m) => { mlib[m.code] = m.libelle; });
@@ -121,15 +128,36 @@ router.get('/tva-encaissements', requireRole('admin', 'comptabilite'), async (re
         const f = fmap[a.facture_id];
         if (!f || !Number(f.total_ttc)) continue;
         resteRegl = r2(resteRegl - part);
-        const repart = ttcParTaux(f);
-        const totTtc = Object.values(repart).reduce((s2, v) => s2 + v, 0) || Number(f.total_ttc);
         const dSplit = {};
-        for (const [taux, ttcTaux] of Object.entries(repart)) {
-          const enc = part * (ttcTaux / totTtc);
-          ajouter(Number(taux), enc);
-          dSplit[Number(taux)] = r2((dSplit[Number(taux)] || 0) + enc);
+        // Lignes payées précisément : chacune à son propre taux.
+        let precis = 0;
+        const libLignes = [];
+        if (Array.isArray(a.lignes) && a.lignes.length) {
+          const tl = ttcLignes(f);
+          for (const x of a.lignes) {
+            const l = tl.find((y) => y.index === Number(x.index));
+            const mt = Math.min(Number(x.montant || 0), part - precis);
+            if (!l || mt <= 0) continue;
+            ajouter(l.taux, mt);
+            dSplit[l.taux] = r2((dSplit[l.taux] || 0) + mt);
+            precis += mt;
+            libLignes.push(l.designation);
+          }
         }
-        detail.push({ ...base, montant: part, nature: 'facture', facture: f.numero, ventilation: dSplit });
+        // Le reste, au prorata de ce qui reste à payer par taux.
+        const resteGlobal = part - precis;
+        if (resteGlobal > 0.004) {
+          const repart = tousRegs.length ? poidsParTaux(f, affectationsDe(f.id, tousRegs)) : ttcParTaux(f);
+          const totTtc = Object.values(repart).reduce((s2, v) => s2 + v, 0) || Number(f.total_ttc);
+          for (const [taux, ttcTaux] of Object.entries(repart)) {
+            const enc = resteGlobal * (ttcTaux / totTtc);
+            if (enc <= 0) continue;
+            ajouter(Number(taux), enc);
+            dSplit[Number(taux)] = r2((dSplit[Number(taux)] || 0) + enc);
+          }
+        }
+        detail.push({ ...base, montant: part, nature: 'facture', facture: f.numero, ventilation: dSplit,
+          ...(libLignes.length ? { libelle: libLignes.join(', ') } : {}) });
       }
       if (resteRegl > 0.004) {
         if (tauxNonReparti != null && Number.isFinite(tauxNonReparti)) {
