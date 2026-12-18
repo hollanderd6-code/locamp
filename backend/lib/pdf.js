@@ -112,7 +112,7 @@ function buildContratPdf({ camping = {}, resident = {}, emplacement = {}, contra
       ey = doc.y + 2;
       doc.font('Helvetica').fontSize(8.5).fillColor(GRIS);
       [camping.adresse, [camping.telephone, camping.email].filter(Boolean).join('   ·   '),
-        camping.siret ? 'SIRET ' + camping.siret : null].filter(Boolean)
+        [camping.siret ? 'SIRET ' + fmtSiret(camping.siret) : null, camping.tva ? 'TVA ' + camping.tva : null].filter(Boolean).join('   ·   ')].filter(Boolean)
         .forEach((t) => { doc.text(t, L, ey, { width: 270 }); ey = doc.y + 1; });
 
       // Titre : la première ligne « CONTRAT … » du modèle, sinon un titre standard.
@@ -209,6 +209,30 @@ function buildContratPdf({ camping = {}, resident = {}, emplacement = {}, contra
         }
       }
 
+      // ===== Coordonnées bancaires (RIB des Réglages › Facturation) =====
+      const paramsFact = (camping.parametres && camping.parametres.facturation) || {};
+      const rib = paramsFact.rib || {};
+      if (rib.iban || rib.bic || rib.titulaire) {
+        const ribH = 30 + (rib.titulaire ? 13 : 0) + (rib.iban ? 13 : 0) + (rib.bic ? 13 : 0);
+        doc.moveDown(0.8);
+        assezDePlace(ribH + 10);
+        const ribY = doc.y;
+        doc.roundedRect(L, ribY, W, ribH, 8).fill(MENTHE);
+        doc.fillColor(VERT).font('Helvetica-Bold').fontSize(8)
+          .text('COORDONNÉES BANCAIRES POUR LE RÈGLEMENT DES LOYERS', L + 16, ribY + 10, { characterSpacing: 0.6 });
+        let by = ribY + 24;
+        doc.fontSize(9);
+        const ribLigne = (label, val) => {
+          doc.fillColor(GRIS).font('Helvetica-Bold').text(label, L + 16, by, { width: 66 });
+          doc.fillColor(INK).font('Helvetica').text(val, L + 86, by, { width: W - 100 });
+          by += 13;
+        };
+        if (rib.titulaire) ribLigne('Titulaire', rib.titulaire);
+        if (rib.iban) ribLigne('IBAN', String(rib.iban).replace(/\s+/g, ' ').toUpperCase());
+        if (rib.bic) ribLigne('BIC', String(rib.bic).replace(/\s+/g, '').toUpperCase());
+        doc.y = ribY + ribH; doc.x = L;
+      }
+
       // ===== Signatures =====
       doc.moveDown(0.8);
       assezDePlace(160);
@@ -248,19 +272,26 @@ function buildContratPdf({ camping = {}, resident = {}, emplacement = {}, contra
           .text(`Empreinte du document (SHA-256) : ${signature.hash_document || '—'}`, L, doc.y, { width: W });
       }
 
-      // ===== Pied de page : bandeau vert, pagination =====
+      // ===== Pied de page : identité légale complète + pagination, sur chaque page =====
       const range = doc.bufferedPageRange();
-      const foot = [nomCamping, camping.adresse, camping.siret ? 'SIRET ' + camping.siret : null].filter(Boolean).join('  ·  ');
+      const footLignes = piedLegal(camping, (camping.parametres && camping.parametres.facturation) || {});
       for (let p = range.start; p < range.start + range.count; p++) {
         doc.switchToPage(p);
         const bas = doc.page.margins.bottom;
         doc.page.margins.bottom = 0;            // écrire dans la marge sans créer de page
-        const fy = doc.page.height - 34;
-        doc.rect(0, fy, doc.page.width, 34).fill(VERT);
+        const lignes = [...footLignes, `${contrat.numero ? contrat.numero + '  ·  ' : ''}Page ${p - range.start + 1} / ${range.count}`];
+        const fh = 12 + lignes.length * 9.5;
+        const fy = doc.page.height - fh;
+        doc.rect(0, fy, doc.page.width, fh).fill(VERT);
         doc.rect(0, fy, doc.page.width, 1.5).fill(OR);
-        doc.fillColor('#FFFFFF').font('Helvetica').fontSize(7.5).text(foot, L, fy + 13, { width: W - 70, lineBreak: false, ellipsis: true });
-        doc.fillColor(BLANC_VERT).font('Helvetica-Bold').fontSize(7.5)
-          .text(`${contrat.numero ? contrat.numero + '  ·  ' : ''}Page ${p - range.start + 1} / ${range.count}`, R - 140, fy + 13, { width: 140, align: 'right', lineBreak: false });
+        lignes.forEach((ligne, i) => {
+          const dernier = i === lignes.length - 1;
+          let fs = i === 0 ? 7.5 : 7;
+          doc.font(dernier ? 'Helvetica-Bold' : 'Helvetica').fontSize(fs);
+          while (fs > 5.5 && doc.widthOfString(ligne) > W + 20) { fs -= 0.25; doc.fontSize(fs); }
+          doc.fillColor(i === 0 ? '#FFFFFF' : BLANC_VERT)
+            .text(ligne, L - 10, fy + 7 + i * 9.5, { width: W + 20, align: 'center', lineBreak: false });
+        });
         doc.page.margins.bottom = bas;
       }
 
