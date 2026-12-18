@@ -140,6 +140,20 @@ router.post('/mdp-reinit', async (req, res) => {
 
 router.use(authResident);
 
+// Dernière visite de l'espace (site ou appli) : au plus une écriture par
+// résident toutes les 10 minutes, sans retarder la réponse.
+const visites = new Map();
+router.use((req, res, next) => {
+  const id = req.resident && req.resident.id;
+  const now = Date.now();
+  if (id && (!visites.has(id) || now - visites.get(id) > 10 * 60 * 1000)) {
+    visites.set(id, now);
+    if (visites.size > 5000) visites.clear();
+    pauth.noterSuivi(id, { portail_derniere_visite: new Date(now).toISOString() });
+  }
+  next();
+});
+
 // GET /api/portail/moi
 router.get('/moi', async (req, res) => {
   try {

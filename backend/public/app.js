@@ -2168,8 +2168,21 @@ const RES_FILTRES = [
   ['tous', 'Tous', (r) => r.actif !== false],
   ['impayes', 'Solde dû', (r) => resDu(r)],
   ['completer', 'À compléter', (r) => r.actif !== false && (resContrat(r).ko || resAssurance(r).ko)],
+  ['sans_espace', 'Sans espace locataire', (r) => r.actif !== false && !r.portail_active],
   ['inactifs', 'Anciens', (r) => r.actif === false],
 ];
+
+/* Espace locataire : activé (date, dernière visite), invité, ou pas encore. */
+function resEspace(r) {
+  if (r.portail_active) {
+    const vu = r.portail_derniere_visite ? `Dernière visite le ${dfr(r.portail_derniere_visite)}` : '';
+    return { txt: 'Activé', cls: 'vert', sous: vu,
+      titre: [r.portail_active_le ? `Activé le ${dfr(r.portail_active_le)}` : 'Espace activé', vu].filter(Boolean).join(' · ') };
+  }
+  if (!r.email) return { txt: 'Sans e-mail', cls: 'gris', sous: '', titre: 'Ajoutez une adresse e-mail pour pouvoir l\u2019inviter' };
+  if (r.portail_invite_le) return { txt: 'Invité', cls: 'bleu', sous: `le ${dfr(r.portail_invite_le)}`, titre: `Invitation envoyée le ${dfr(r.portail_invite_le)}, pas encore activée` };
+  return { txt: 'Pas activé', cls: 'ambre', sous: '', titre: 'Pas encore d\u2019espace locataire : « Inviter au portail » sur sa fiche' };
+}
 
 /* L'etat du dossier en un mot : ce qui manque d'abord, le plus grave en
    premier. Le detail (dates) reste dans l'infobulle et sur la fiche. */
@@ -2198,8 +2211,9 @@ function resVisibles() {
 }
 
 const RES_TRIS = [
-  ['nom', 'Nom'], ['emplacement', 'Emplacement'], ['dossier', 'Dossier'], ['solde', 'Solde'],
+  ['nom', 'Nom'], ['emplacement', 'Emplacement'], ['dossier', 'Dossier'], ['espace', 'Espace locataire'], ['solde', 'Solde'],
 ];
+const resRangEspace = (r) => (r.portail_active ? 3 : r.portail_invite_le ? 2 : r.email ? 1 : 0);
 const resCmpTexte = (a, b) => a.localeCompare(b, 'fr', { sensitivity: 'base', numeric: true });
 /* Gravite du dossier : rouge (sans contrat, expire) > bleu (a signer, a
    renouveler) > ambre (assurance) > complet. */
@@ -2217,6 +2231,7 @@ function resTrier(liste) {
       if (!ea || !eb) return (!ea) - (!eb) || parNom(a, b);
       d = resCmpTexte(ea, eb);
     } else if (col === 'dossier') d = resGravite(b) - resGravite(a);
+    else if (col === 'espace') d = resRangEspace(a) - resRangEspace(b);
     else if (col === 'solde') d = Number(b.solde || 0) - Number(a.solde || 0);
     else d = parNom(a, b);
     return d * sens || parNom(a, b);
@@ -2246,7 +2261,7 @@ window.trierResidentsMenu = (v) => { const [c, s2] = String(v).split(':'); trier
 
 function resEntetes() {
   return resEnteteTri('nom', 'Résident') + resEnteteTri('emplacement', 'Emplacement')
-    + resEnteteTri('dossier', 'Dossier') + resEnteteTri('solde', 'Solde', 'right');
+    + resEnteteTri('dossier', 'Dossier') + resEnteteTri('espace', 'Espace locataire') + resEnteteTri('solde', 'Solde', 'right');
 }
 
 function resLigne(r) {
@@ -2266,6 +2281,7 @@ function resLigne(r) {
       </td>
       <td data-l="Emplacement"><span>${emp ? `<strong>${esc(emp.split(' · ')[0])}</strong>${emp.includes(' · ') ? ` <span class="muted">· ${esc(emp.split(' · ').slice(1).join(' · '))}</span>` : ''}` : '<span class="muted">—</span>'}</span></td>
       <td data-l="Dossier"><div class="res-dossier">${resDossier(r).map((d) => `<span class="etiq ${d.cls}" title="${esc(d.titre)}">${esc(d.txt)}</span>`).join('')}</div></td>
+      <td data-l="Espace locataire">${(() => { const e = resEspace(r); return `<span class="etiq ${e.cls}" title="${esc(e.titre)}">${esc(e.txt)}</span>${e.sous ? `<div class="muted" style="font-size:11.5px;margin-top:3px">${esc(e.sous)}</div>` : ''}`; })()}</td>
       <td class="right" data-l="Solde" style="font-variant-numeric:tabular-nums;${du ? 'color:var(--rouge);font-weight:600' : 'color:var(--brume)'}">${du ? eur(r.solde) : Number(r.solde || 0) < -0.005 ? 'Avance ' + eur(-Number(r.solde)) : 'À jour'}</td>
     </tr>`;
 }
@@ -2275,7 +2291,7 @@ function majListeResidents() {
   if (!body) return;
   const v = resTrier(resVisibles());
   body.innerHTML = v.length ? v.map(resLigne).join('')
-    : `<tr><td colspan="4" class="muted" style="padding:18px">Aucun résident ne correspond${RES_FILTRE === 'tous' && !RES_Q ? '. Créer le premier avec « Nouveau résident ».' : '.'}</td></tr>`;
+    : `<tr><td colspan="5" class="muted" style="padding:18px">Aucun résident ne correspond${RES_FILTRE === 'tous' && !RES_Q ? '. Créer le premier avec « Nouveau résident ».' : '.'}</td></tr>`;
   const c = $('#res-compte');
   if (c) c.textContent = v.length + (v.length > 1 ? ' résidents affichés' : ' résident affiché');
 }
@@ -2437,8 +2453,8 @@ async function vueFicheClient(id) {
         <button class="btn btn-ghost" data-act="nouveauContrat" data-a1="${id}">Nouveau contrat</button>
         ${r.email && r.actif !== false
           ? (r.portail_active
-            ? '<span class="etiq vert" title="Le résident a choisi son mot de passe">espace locataire activé</span>'
-            : `<button class="btn btn-ghost" data-act="inviterResident" data-a1="${id}" data-a2="${esc(r.email)}" title="Envoie un e-mail avec un bouton pour activer son espace locataire">Inviter au portail</button>`)
+            ? `<span class="etiq vert" title="${esc(resEspace({ ...r, portail_active: true }).titre)}">espace locataire activé${r.portail_active_le ? ' le ' + dfr(r.portail_active_le) : ''}</span>${r.portail_derniere_visite ? `<span class="muted" style="font-size:12px;align-self:center">dernière visite le ${dfr(r.portail_derniere_visite)}</span>` : ''}`
+            : `<button class="btn btn-ghost" data-act="inviterResident" data-a1="${id}" data-a2="${esc(r.email)}" title="Envoie un e-mail avec un bouton pour activer son espace locataire">${r.portail_invite_le ? 'Renvoyer l\u2019invitation' : 'Inviter au portail'}</button>${r.portail_invite_le ? `<span class="muted" style="font-size:12px;align-self:center">invité le ${dfr(r.portail_invite_le)}</span>` : ''}`)
           : ''}
       </div>
     </div>
