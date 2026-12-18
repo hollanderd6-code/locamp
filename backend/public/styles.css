@@ -1809,3 +1809,9 @@ body.mode-salarie #exercice-switch{display:none !important}
 .enc-choisi{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:11px 12px;border-radius:10px;background:#F4F1E9;font-size:15px}
 .enc-du{padding:12px 14px;border:1px solid var(--hairline);border-radius:10px;background:#FBF9F4;font-size:14px}
 .enc-fac{display:flex;justify-content:space-between;font-size:13px;margin-top:6px;font-variant-numeric:tabular-nums}
+.enc-bloc{margin-top:8px;border-top:1px solid var(--hairline);padding-top:8px}
+.enc-ligne{display:grid !important;grid-template-columns:18px 1fr auto;align-items:center;gap:8px;margin:0;font-size:13.5px;
+  text-transform:none;letter-spacing:0;font-weight:400;color:var(--encre);cursor:pointer;font-variant-numeric:tabular-nums}
+.enc-ligne input{width:16px;height:16px;margin:0}
+.enc-lignes{margin:4px 0 0 26px;display:flex;flex-direction:column;gap:4px}
+.enc-lignes .enc-ligne{font-size:13px}

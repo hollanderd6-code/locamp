@@ -7151,24 +7151,109 @@ window.encaisserRapide = async (residentId) => {
     zone.innerHTML = `<div class="enc-lab">Client</div>
       <div class="enc-choisi"><span><strong>${esc(nomDe(choisi))}</strong>${empNum[choisi.emplacement_id] ? ` <span class="muted">· emplacement ${esc(empNum[choisi.emplacement_id])}</span>` : ''}</span>
       ${residentId ? '' : '<button type="button" class="btn btn-ghost btn-sm" id="enc-chg">Changer</button>'}</div>`;
-    $('#enc-chg')?.addEventListener('click', () => { choisi = null; form.montant.value = ''; majQui(); });
+    $('#enc-chg')?.addEventListener('click', () => { choisi = null; DU = null; MONTANT_AUTO = true; form.montant.value = ''; majQui(); });
     du.innerHTML = '<p class="muted" style="margin:0">Chargement…</p>';
-    let factures = [];
-    try { ({ factures } = await api('/api/factures?resident_id=' + encodeURIComponent(choisi.id))); } catch { /* affichage minimal */ }
-    const ouvertes = (factures || []).filter((f) => facReste(f) > 0.005)
-      .sort((x, y) => String(x.date_emission).localeCompare(String(y.date_emission)));
+    let apayer = { factures: [], reprise: null };
+    try { apayer = await api('/api/reglements/a-payer?resident_id=' + encodeURIComponent(choisi.id)); } catch { /* affichage minimal */ }
+    DU = apayer;
     const solde = Number(choisi.solde || 0);
-    const reprise = Math.round((solde - ouvertes.reduce((s, f) => s + facReste(f), 0)) * 100) / 100;
-    du.innerHTML = solde > 0.005 ? `
+    const rien = !(apayer.factures || []).length && !apayer.reprise;
+    if (rien) {
+      du.innerHTML = `<div class="enc-du" style="color:var(--brume)">${solde < -0.005 ? `Déjà ${eur(-solde)} d’avance sur son compte.` : 'Rien à payer : le paiement sera gardé en avance sur son compte.'}</div>`;
+      return;
+    }
+    const total = Math.round(((apayer.reprise ? apayer.reprise.reste : 0)
+      + apayer.factures.reduce((s, f) => s + Number(f.reste), 0)) * 100) / 100;
+    const ligneHtml = (f, l) => `<label class="enc-ligne"><input type="checkbox" class="enc-chk" data-k="L:${f.id}:${l.index}" checked>
+      <span>${esc(l.designation)}${l.taux ? ` <span class="muted">· TVA ${String(l.taux).replace('.', ',')} %</span>` : ''}</span><span>${eur(l.reste)}</span></label>`;
+    du.innerHTML = `
       <div class="enc-du">
         <div style="display:flex;justify-content:space-between;align-items:baseline">
-          <span>Reste dû</span><strong style="font-size:18px;color:var(--rouge)">${eur(solde)}</strong></div>
-        ${ouvertes.map((f) => `<div class="enc-fac"><span>${esc(f.numero || 'Facture')} <span class="muted">· ${dfr(f.date_emission)}</span></span><span>${eur(facReste(f))}</span></div>`).join('')}
-        ${reprise > 0.005 ? `<div class="enc-fac"><span>Solde repris de l’ancien logiciel</span><span>${eur(reprise)}</span></div>` : ''}
-      </div>`
-      : `<div class="enc-du" style="color:var(--brume)">${solde < -0.005 ? `Déjà ${eur(-solde)} d’avance sur son compte.` : 'Rien à payer : le paiement sera gardé en avance sur son compte.'}</div>`;
-    if (!form.montant.value && solde > 0.005) form.montant.value = solde.toFixed(2);
+          <span><strong>Payer quoi ?</strong> <span class="muted" style="font-size:12px">Décochez ce qu’il ne paie pas</span></span>
+          <strong style="font-size:16px;color:var(--rouge)">${eur(total)}</strong></div>
+        ${apayer.reprise ? `<label class="enc-fac enc-ligne" style="margin-top:8px"><input type="checkbox" class="enc-chk" data-k="R" checked>
+          <span>Solde repris de l’ancien logiciel</span><span>${eur(apayer.reprise.reste)}</span></label>` : ''}
+        ${apayer.factures.map((f) => `
+          <div class="enc-bloc">
+            <label class="enc-ligne enc-tete"><input type="checkbox" class="enc-chk" data-k="F:${f.id}" checked>
+              <span><strong>${esc(f.numero || 'Facture')}</strong> <span class="muted">· ${dfr(f.date_emission)}</span></span><strong>${eur(f.reste)}</strong></label>
+            ${f.lignes.length > 1 ? `<div class="enc-lignes">${f.lignes.map((l) => ligneHtml(f, l)).join('')}</div>` : ''}
+          </div>`).join('')}
+        <p id="enc-sel-info" class="muted" style="margin:8px 0 0;font-size:12px"></p>
+      </div>`;
+    MONTANT_AUTO = true;
+    du.querySelectorAll('.enc-chk').forEach((c) => c.addEventListener('change', () => {
+      const k = c.dataset.k;
+      if (k.startsWith('F:')) {
+        du.querySelectorAll(`.enc-chk[data-k^="L:${k.slice(2)}:"]`).forEach((x) => { x.checked = c.checked; });
+      } else if (k.startsWith('L:')) {
+        const fid = k.split(':')[1];
+        const ls = [...du.querySelectorAll(`.enc-chk[data-k^="L:${fid}:"]`)];
+        const tete = du.querySelector(`.enc-chk[data-k="F:${fid}"]`);
+        tete.checked = ls.some((x) => x.checked);
+        tete.indeterminate = ls.some((x) => x.checked) && !ls.every((x) => x.checked);
+      }
+      majSelection();
+    }));
+    majSelection();
     setTimeout(() => { form.montant.focus(); form.montant.select(); }, 30);
+  };
+
+  /* Ce qui est coché → liste ordonnée { type, montant } : reprise, puis
+     factures de la plus ancienne à la plus récente, entières ou ligne à ligne. */
+  let DU = null;
+  let MONTANT_AUTO = true;
+  const selection = () => {
+    const du = $('#enc-du');
+    const coche = (k) => !!du.querySelector(`.enc-chk[data-k="${k}"]`)?.checked;
+    const out = [];
+    if (DU.reprise && coche('R')) out.push({ reprise_id: DU.reprise.id, max: DU.reprise.reste });
+    for (const f of DU.factures) {
+      if (f.lignes.length > 1) {
+        const ls = f.lignes.filter((l) => coche(`L:${f.id}:${l.index}`));
+        if (!ls.length) continue;
+        if (ls.length === f.lignes.length) out.push({ facture_id: f.id, max: Number(f.reste) });
+        else out.push({ facture_id: f.id, lignes: ls.map((l) => ({ index: l.index, max: Number(l.reste) })) });
+      } else if (coche(`F:${f.id}`)) out.push({ facture_id: f.id, max: Number(f.reste) });
+    }
+    return out;
+  };
+  const toutCoche = () => [...$('#enc-du').querySelectorAll('.enc-chk')].every((c) => c.checked);
+  const majSelection = () => {
+    if (!DU) return;
+    const sel = selection();
+    const somme = Math.round(sel.reduce((s, x) => s + (x.lignes ? x.lignes.reduce((t, l) => t + l.max, 0) : x.max), 0) * 100) / 100;
+    if (MONTANT_AUTO) form.montant.value = somme > 0 ? somme.toFixed(2) : '';
+    const info = $('#enc-sel-info');
+    if (info) {
+      info.textContent = toutCoche() ? 'Le paiement solde d’abord le plus ancien.'
+        : !sel.length ? 'Rien de coché : le paiement restera en avance sur son compte.'
+        : `Le paiement ira sur ce qui est coché (${eur(somme)}). Le reste reste dû.`;
+    }
+  };
+  form.montant.addEventListener('input', () => { MONTANT_AUTO = false; });
+
+  // Imputation explicite à envoyer au serveur, dans la limite du montant.
+  const affectationsChoisies = (montant) => {
+    let reste = Math.round(montant * 100) / 100;
+    const aff = [];
+    for (const x of selection()) {
+      if (reste <= 0.004) break;
+      if (x.lignes) {
+        const ls = [];
+        for (const l of x.lignes) {
+          if (reste <= 0.004) break;
+          const m = Math.round(Math.min(l.max, reste) * 100) / 100;
+          ls.push({ index: l.index, montant: m }); reste = Math.round((reste - m) * 100) / 100;
+        }
+        if (ls.length) aff.push({ facture_id: x.facture_id, montant: Math.round(ls.reduce((s, l) => s + l.montant, 0) * 100) / 100, lignes: ls });
+      } else {
+        const m = Math.round(Math.min(x.max, reste) * 100) / 100;
+        aff.push({ ...(x.reprise_id ? { reprise_id: x.reprise_id } : { facture_id: x.facture_id }), montant: m });
+        reste = Math.round((reste - m) * 100) / 100;
+      }
+    }
+    return aff;
   };
 
   form.addEventListener('submit', async (e) => {
@@ -7177,6 +7262,9 @@ window.encaisserRapide = async (residentId) => {
     const body = { resident_id: choisi.id, mode, montant: Number(form.montant.value),
       reference: form.reference.value.trim() || undefined, date_reglement: form.date_reglement.value || undefined };
     if (!(body.montant > 0)) { toast('Le montant doit être supérieur à zéro.', true); return; }
+    // Tout coché : lettrage automatique, du plus ancien au plus récent.
+    // Sinon : le paiement va exactement sur ce qui est coché.
+    if (DU && $('#enc-du .enc-chk') && !toutCoche()) body.affectations = affectationsChoisies(body.montant);
     const m = listeMoyens.find((x) => x.code === mode) || {};
     const regle = regleRef(m.type || mode);
     if (regle.requis && !body.reference) {
@@ -7200,7 +7288,7 @@ window.encaisserRapide = async (residentId) => {
       if (reglement && reglement.id) REG_SEL = reglement.id;
       if ($('#enc-suite').checked) {
         choisi.solde = Math.round((Number(choisi.solde || 0) - body.montant) * 100) / 100;
-        choisi = null; residentId = null;
+        choisi = null; residentId = null; DU = null; MONTANT_AUTO = true;
         form.montant.value = ''; form.reference.value = '';
         $('#enc-ok').disabled = false;
         majQui();

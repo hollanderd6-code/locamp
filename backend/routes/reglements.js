@@ -4,6 +4,7 @@ const { writeAudit } = require('../lib/audit');
 const { inscrireReglement, chainageEnBase, jourParis } = require('../lib/fiscal');
 const { recomputeFacture, autoAffectations } = require('../lib/paiement');
 const { resteReprise } = require('../lib/reprise');
+const { etatLignes, verifierLignes, affectationsDe } = require('../lib/lignes-paiement');
 const { getStripe } = require('../lib/stripe');
 const { auth, campingScope, requireRole, requirePerm } = require('../middleware/auth');
 
@@ -28,6 +29,36 @@ const REF_REQUISE = {
   virement: 'le libellé du virement',
   ancv: 'le numéro du titre ANCV',
 };
+
+// GET /api/reglements/a-payer?resident_id=
+// Ce que le résident doit, facture par facture et ligne par ligne, pour
+// choisir au comptoir ce qu'il paie (« juste la bouteille de gaz »).
+router.get('/a-payer', requirePerm('encaisser'), async (req, res) => {
+  try {
+    const rid = req.query.resident_id;
+    if (!rid) return res.status(400).json({ error: 'resident_id requis' });
+    const [{ data: factures, error: e1 }, { data: regs, error: e2 }, rep] = await Promise.all([
+      supabase.from('factures').select('id,numero,date_emission,periode,total_ttc,montant_regle,statut,lignes')
+        .eq('camping_id', req.activeCampingId).eq('resident_id', rid)
+        .in('statut', ['emise', 'partielle', 'en_retard']).order('date_emission', { ascending: true }),
+      supabase.from('reglements').select('affectations').eq('camping_id', req.activeCampingId).eq('resident_id', rid),
+      resteReprise(req.activeCampingId, rid).catch(() => ({})),
+    ]);
+    if (e1) throw e1; if (e2) throw e2;
+    const out = [];
+    for (const f of (factures || [])) {
+      const reste = Math.round((Number(f.total_ttc) - Number(f.montant_regle || 0)) * 100) / 100;
+      if (reste <= 0.004) continue;
+      const lignes = etatLignes(f, affectationsDe(f.id, regs))
+        .filter((l) => l.reste > 0.004)
+        .map(({ index, designation, taux, ttc, reste: r }) => ({ index, designation, taux, ttc, reste: r }));
+      out.push({ id: f.id, numero: f.numero, date_emission: f.date_emission, periode: f.periode, total_ttc: f.total_ttc, reste, lignes });
+    }
+    const reprise = rep && rep.reprise && rep.reste > 0.004
+      ? { id: rep.reprise.id, reste: rep.reste, date_reprise: rep.reprise.date_reprise } : null;
+    res.json({ factures: out, reprise });
+  } catch (e) { console.error('[reglements:a-payer]', e.message); res.status(500).json({ error: 'Erreur serveur' }); }
+});
 
 // GET /api/reglements  (filtre: resident_id)
 // GET /api/reglements/journal?du=&au=  -> encaissements agrégés par mode de paiement.
@@ -158,6 +189,42 @@ router.post('/', requirePerm('encaisser'), async (req, res) => {
         if (Number(a.montant) > reste + 0.004) {
           return res.status(400).json({ error: `Il reste ${reste.toFixed(2).replace('.', ',')} € à régler sur le solde repris.` });
         }
+      }
+    }
+
+    /* Imputation choisie au comptoir (« juste la bouteille de gaz ») : chaque
+       facture doit être celle de ce résident, encore due, et chaque ligne
+       ne reçoit pas plus que ce qu'il en reste. On n'impute jamais plus que
+       le montant encaissé ; un surplus reste en avance sur le compte. */
+    if (!autoMode && affectations.some((a) => a && a.facture_id)) {
+      if (!resident_id) return res.status(400).json({ error: 'Résident requis pour imputer sur une facture.' });
+      const total = affectations.reduce((s, a) => s + Number((a && a.montant) || 0), 0);
+      if (total > m + 0.004) return res.status(400).json({ error: 'Le détail dépasse le montant encaissé.' });
+      const ids = [...new Set(affectations.filter((a) => a && a.facture_id).map((a) => a.facture_id))];
+      if (ids.length !== affectations.filter((a) => a && a.facture_id).length) {
+        return res.status(400).json({ error: 'Une même facture est indiquée deux fois.' });
+      }
+      const [{ data: facs }, { data: regsRes }] = await Promise.all([
+        supabase.from('factures').select('id,numero,resident_id,total_ttc,montant_regle,statut,lignes')
+          .eq('camping_id', req.activeCampingId).in('id', ids),
+        supabase.from('reglements').select('affectations').eq('camping_id', req.activeCampingId).eq('resident_id', resident_id),
+      ]);
+      for (const a of affectations) {
+        if (!a || !a.facture_id) continue;
+        const f = (facs || []).find((x) => x.id === a.facture_id);
+        if (!f || f.resident_id !== resident_id) return res.status(400).json({ error: 'Facture introuvable pour ce résident.' });
+        if (!['emise', 'partielle', 'en_retard'].includes(f.statut)) return res.status(400).json({ error: `La facture ${f.numero} n\u2019est plus à payer.` });
+        const am = Number(a.montant);
+        if (!Number.isFinite(am) || am <= 0) return res.status(400).json({ error: 'Montant imputé invalide.' });
+        const reste = Number(f.total_ttc) - Number(f.montant_regle || 0);
+        if (am > reste + 0.004) return res.status(400).json({ error: `Il reste ${reste.toFixed(2).replace('.', ',')} € à payer sur la facture ${f.numero}.` });
+        const err = verifierLignes(f, a, affectationsDe(f.id, regsRes));
+        if (err) return res.status(400).json({ error: err });
+        // On ne garde que ce qui sert : index et montant, arrondis.
+        a.montant = Math.round(am * 100) / 100;
+        if (Array.isArray(a.lignes) && a.lignes.length) {
+          a.lignes = a.lignes.map((x) => ({ index: Number(x.index), montant: Math.round(Number(x.montant) * 100) / 100 }));
+        } else delete a.lignes;
       }
     }
 
