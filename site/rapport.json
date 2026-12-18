@@ -1,175 +1,172 @@
 [
   {
     "ecran": "gestion-ordi-00-connexion",
-    "ms": 3922,
+    "ms": 3751,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-01-dashboard",
-    "ms": 689,
+    "ms": 692,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-02-carte",
-    "ms": 768,
+    "ms": 828,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-03-emplacements",
-    "ms": 1238,
+    "ms": 1104,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-04-residents",
-    "ms": 1095,
+    "ms": 1032,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-05-contrats",
-    "ms": 1046,
+    "ms": 1144,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-06-signatures",
-    "ms": 1030,
+    "ms": 1068,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-07-factures",
-    "ms": 1593,
+    "ms": 1318,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-08-reglements",
-    "ms": 1098,
+    "ms": 912,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-09-impayes",
-    "ms": 950,
+    "ms": 934,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-10-messagerie",
-    "ms": 1016,
+    "ms": 966,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-11-compteurs",
-    "ms": 731,
-    "problemes": []
-  },
-  {
-    "ecran": "gestion-ordi-12-compta",
-    "ms": 897,
-    "problemes": []
-  },
-  {
-    "ecran": "gestion-ordi-13-parametres",
-    "ms": 2246,
-    "problemes": []
-  },
-  {
-    "ecran": "gestion-ordi-14-administration",
-    "ms": 750,
-    "problemes": []
-  },
-  {
-    "ecran": "gestion-tel-00-connexion",
-    "ms": 3906,
-    "problemes": []
-  },
-  {
-    "ecran": "gestion-tel-01-dashboard",
     "ms": 714,
     "problemes": []
   },
   {
+    "ecran": "gestion-ordi-12-compta",
+    "ms": 832,
+    "problemes": []
+  },
+  {
+    "ecran": "gestion-ordi-13-parametres",
+    "ms": 4911,
+    "problemes": []
+  },
+  {
+    "ecran": "gestion-ordi-14-administration",
+    "ms": 1918,
+    "problemes": []
+  },
+  {
+    "ecran": "gestion-tel-00-connexion",
+    "ms": 3854,
+    "problemes": []
+  },
+  {
+    "ecran": "gestion-tel-01-dashboard",
+    "ms": 722,
+    "problemes": []
+  },
+  {
     "ecran": "gestion-tel-02-carte",
-    "ms": 1249,
+    "ms": 1047,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-03-emplacements",
-    "ms": 1253,
+    "ms": 1270,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-04-residents",
-    "ms": 1107,
-    "problemes": []
-  },
-  {
-    "ecran": "gestion-tel-05-contrats",
-    "ms": 1000,
-    "problemes": []
-  },
-  {
-    "ecran": "gestion-tel-06-signatures",
-    "ms": 1054,
-    "problemes": []
-  },
-  {
-    "ecran": "gestion-tel-07-factures",
-    "ms": 1481,
-    "problemes": []
-  },
-  {
-    "ecran": "gestion-tel-08-reglements",
-    "ms": 1470,
-    "problemes": []
-  },
-  {
-    "ecran": "gestion-tel-09-impayes",
-    "ms": 1116,
-    "problemes": []
-  },
-  {
-    "ecran": "gestion-tel-10-messagerie",
     "ms": 1073,
     "problemes": []
   },
   {
+    "ecran": "gestion-tel-05-contrats",
+    "ms": 1099,
+    "problemes": []
+  },
+  {
+    "ecran": "gestion-tel-06-signatures",
+    "ms": 1136,
+    "problemes": []
+  },
+  {
+    "ecran": "gestion-tel-07-factures",
+    "ms": 1743,
+    "problemes": []
+  },
+  {
+    "ecran": "gestion-tel-08-reglements",
+    "ms": 1132,
+    "problemes": []
+  },
+  {
+    "ecran": "gestion-tel-09-impayes",
+    "ms": 967,
+    "problemes": []
+  },
+  {
+    "ecran": "gestion-tel-10-messagerie",
+    "ms": 1156,
+    "problemes": []
+  },
+  {
     "ecran": "gestion-tel-11-compteurs",
-    "ms": 738,
+    "ms": 737,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-12-compta",
-    "ms": 948,
+    "ms": 896,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-13-parametres",
-    "ms": 2362,
+    "ms": 2181,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-14-administration",
-    "ms": 750,
+    "ms": 785,
     "problemes": []
   },
   {
     "ecran": "portail-tel-00-connexion",
-    "ms": 2262,
-    "problemes": [
-      "API 404 GET /api/portail/annonces",
-      "console : Failed to load resource: the server responded with a status of 404 ()"
-    ]
+    "ms": 2297,
+    "problemes": []
   },
   {
     "ecran": "portail-tel-1-solde",
-    "ms": 729,
+    "ms": 732,
     "problemes": []
   },
   {
     "ecran": "portail-tel-2-factures",
-    "ms": 725,
+    "ms": 722,
     "problemes": []
   },
   {
     "ecran": "portail-tel-3-messages",
-    "ms": 741,
+    "ms": 758,
     "problemes": []
   },
   {
@@ -179,30 +176,27 @@
   },
   {
     "ecran": "portail-ordi-00-connexion",
-    "ms": 2934,
-    "problemes": [
-      "API 404 GET /api/portail/annonces",
-      "console : Failed to load resource: the server responded with a status of 404 ()"
-    ]
+    "ms": 2220,
+    "problemes": []
   },
   {
     "ecran": "portail-ordi-1-solde",
-    "ms": 680,
+    "ms": 683,
     "problemes": []
   },
   {
     "ecran": "portail-ordi-2-factures",
-    "ms": 679,
+    "ms": 681,
     "problemes": []
   },
   {
     "ecran": "portail-ordi-3-messages",
-    "ms": 685,
+    "ms": 697,
     "problemes": []
   },
   {
     "ecran": "portail-ordi-4-documents",
-    "ms": 681,
+    "ms": 697,
     "problemes": []
   }
 ]
