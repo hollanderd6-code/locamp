@@ -3,8 +3,9 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { visibleAuLocataire } = require('../lib/factures-visibles');
 
-test('ESPACE LOCATAIRE — un brouillon ne se voit jamais', () => {
-  assert.equal(visibleAuLocataire({ statut: 'brouillon', periode: '2026-12', date_emission: '2026-12-01' }, '2026-12-18'), false);
+test('ESPACE LOCATAIRE — un brouillon suit la même règle de dates', () => {
+  assert.equal(visibleAuLocataire({ statut: 'brouillon', periode: '2026-12', date_emission: '2026-12-01' }, '2026-12-18'), true);
+  assert.equal(visibleAuLocataire({ statut: 'brouillon', periode: '2027-01', date_emission: '2026-12-18' }, '2026-12-18'), false);
 });
 
 test('ESPACE LOCATAIRE — la facture de janvier se voit à partir du 1er janvier', () => {
