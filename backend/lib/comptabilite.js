@@ -44,6 +44,12 @@ async function buildEcritures(campingId, debut, fin) {
     reglementsComptables(campingId, debut, fin).then((data) => ({ data })),
     supabase.from('residents').select('id,nom,prenom,compte_comptable').eq('camping_id', campingId),
   ]);
+  const { data: moyens } = await supabase.from('moyens_paiement').select('code,libelle,compte_comptable')
+    .eq('camping_id', campingId).then((r) => r, () => ({ data: [] }));
+  const mmap = {}; (moyens || []).forEach((m) => { mmap[m.code] = m; });
+  const compteBanque = ((camp?.parametres || {}).compta || {}).compte_banque || '512001';
+  // Compte du client : son 411 individuel (celui de Ciel), sinon le collectif.
+  const compteClient = (rid) => (rid && rmapComptes[rid]) || P.compte_client;
   const rmap = {};
   const rmapComptes = {};
   (residents || []).forEach((r) => {
@@ -102,16 +108,15 @@ async function buildEcritures(campingId, debut, fin) {
        chaque ligne va au compte que lui donne lib/ventilation.js, le meme
        que l'import du logiciel comptable.
 
-       La taxe de sejour reste traitee a part, en 447100 : une taxe
-       collectee pour la commune est une dette, pas un produit. C'est le
-       seul point ou ce fichier et l'import logiciel divergent encore
-       (celui-ci la met en 708021) — a arbitrer avec le comptable. */
+       La taxe de sejour suit la meme regle que l'export Ciel (708021 par
+       defaut, comme le fait le comptable dans Ciel). Pour la passer en
+       compte de tiers (4471…), changer la regle de ventilation : le FEC et
+       l'export Ciel suivront ensemble. */
     let htTaxe = 0;
     const produits = {};   // "compte|libelle" -> HT
     const tvaParTaux = {}; // taux -> TVA
     for (const l of (f.lignes || [])) {
       const mHt = ligneHt(l);
-      if (String(l.designation || '').toLowerCase().startsWith('taxe de séjour')) { htTaxe += mHt; continue; }
       const v = ventilerLigne(l.designation, V);
       const k = v.compte + '|' + v.libelle;
       produits[k] = r2c((produits[k] || 0) + mHt);
@@ -143,7 +148,7 @@ async function buildEcritures(campingId, debut, fin) {
     }
 
     // Client au débit (TTC), produits + TVA au crédit
-    leg(base, P.compte_client, P.compte_client_lib, ttc, { auxNum: aN, auxLib: auxL, let: lt, dateLet: dl });
+    leg(base, compteClient(f.resident_id), P.compte_client_lib, ttc, { auxNum: aN, auxLib: auxL, let: lt, dateLet: dl });
     for (const k of Object.keys(produits)) {
       const mt = produits[k];
       if (Math.abs(mt) <= 0.0001) continue;
@@ -161,10 +166,13 @@ async function buildEcritures(campingId, debut, fin) {
   // --- Écritures d'encaissement (règlements) ---
   for (const r of (reglements || [])) {
     num += 1;
-    const isCaisse = r.mode === 'espece';
-    const compteBank = P.comptes_reglement[r.mode] || '512000';
-    const bankLib = P.comptes_reglement_lib[compteBank] || 'Banque';
-    const base = { jc: isCaisse ? P.journal_caisse : P.journal_banque, jl: isCaisse ? P.journal_caisse_lib : P.journal_banque_lib,
+    /* Même compte de banque que l'export Ciel : celui du moyen de paiement
+       (Réglages › Moyens de paiement), sinon le compte de banque du camping.
+       Le FEC remis en cas de contrôle doit retrouver ce qui est dans Ciel. */
+    const moyen = mmap[r.mode] || {};
+    const compteBank = moyen.compte_comptable || compteBanque;
+    const bankLib = moyen.libelle || P.comptes_reglement_lib[compteBank] || 'Banque';
+    const base = { jc: P.journal_banque, jl: P.journal_banque_lib,
       num, date: r.date_reglement, piece: r.reference || r.id.slice(0, 8), pieceDate: r.date_reglement, lib: `${r.annulation ? 'Annulation règlement' : 'Règlement'} ${r.mode} ${r.reference || ''}`.trim() };
     const auxL = rmap[r.resident_id] || '';
     const aN = auxNum(r.resident_id, rmapComptes);
@@ -177,7 +185,7 @@ async function buildEcritures(campingId, debut, fin) {
     }
 
     leg(base, compteBank, bankLib, montant);
-    leg(base, P.compte_client, P.compte_client_lib, -montant, { auxNum: aN, auxLib: auxL, let: lt, dateLet: dl });
+    leg(base, compteClient(r.resident_id), P.compte_client_lib, -montant, { auxNum: aN, auxLib: auxL, let: lt, dateLet: dl });
   }
 
   return lines;

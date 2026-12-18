@@ -304,6 +304,7 @@ app.use('/api/factures', facturesRoutes);
 app.use('/api/taxe-sejour', taxeSejourRoutes);
 app.use('/api/reglements', reglementsRoutes);
 app.use('/api/remises', remisesRoutes);
+app.use('/api/banque', require('./routes/banque'));
 app.use('/api/moyens-paiement', moyensPaiementRoutes);
 app.use('/api/relances', relancesRoutes);
 app.use('/api/compta', comptaRoutes);

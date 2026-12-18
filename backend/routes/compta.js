@@ -2,6 +2,7 @@ const express = require('express');
 const { supabase } = require('../lib/supabase');
 const { writeAudit } = require('../lib/audit');
 const { buildEcritures, toFEC, toCSV } = require('../lib/comptabilite');
+const { reglementsComptables } = require('../lib/fiscal');
 const { auth, campingScope, requireRole } = require('../middleware/auth');
 
 const { exportCompta } = require('../lib/export-compta');
@@ -68,9 +69,11 @@ router.get('/tva-encaissements', requireRole('admin', 'comptabilite'), async (re
     const tnr = req.query.taux_non_reparti;
     const tauxNonReparti = tnr === undefined || tnr === '' || tnr === 'aucun' ? null : Number(tnr);
     const [{ data: regs, error: e1 }, { data: factures, error: e2 }, { data: residents }, { data: moyens }] = await Promise.all([
-      supabase.from('reglements').select('id,resident_id,mode,montant,date_reglement,affectations')
-        .eq('camping_id', req.activeCampingId).gte('date_reglement', debut).lte('date_reglement', fin)
-        .order('date_reglement'),
+      /* Registre des encaissements, annulations comprises : un paiement annulé
+         reste dans le mois où il a été reçu (TVA déjà déclarée), et son
+         annulation vient en négatif dans le mois où elle est faite. Lire la
+         table vivante faisait changer après coup un mois déjà déclaré. */
+      reglementsComptables(req.activeCampingId, debut, fin).then((data) => ({ data }), (error) => ({ error })),
       supabase.from('factures').select('id,numero,lignes,total_ttc,total_tva')
         .eq('camping_id', req.activeCampingId),
       supabase.from('residents').select('id,nom,prenom,compte_comptable').eq('camping_id', req.activeCampingId),
@@ -110,19 +113,25 @@ router.get('/tva-encaissements', requireRole('admin', 'comptabilite'), async (re
     let nonVentile = 0;      // encaissements sans lettrage, sans taux choisi
     let reprises = 0;        // parts qui soldent un solde repris : hors TVA
     for (const g of (regs || [])) {
-      const affs = Array.isArray(g.affectations) ? g.affectations : [];
+      // Annulation : même ventilation que le paiement annulé, en négatif.
+      const sg = g.annulation ? -1 : 1;
+      const affs = g.annulation ? (g.affectations_origine || []) : (Array.isArray(g.affectations) ? g.affectations : []);
+      const aj = (taux, v) => ajouter(taux, sg * v);
+      const pousser = (x) => detail.push({ ...x, montant: r2(sg * x.montant),
+        ventilation: Object.fromEntries(Object.entries(x.ventilation || {}).map(([k, v]) => [k, r2(sg * v)])),
+        ...(g.annulation ? { annulation: true, libelle: `Annulation${x.libelle ? ' — ' + x.libelle : ''}` } : {}) });
       const res = rmap[g.resident_id] || {};
       const base = { id: g.id, date: g.date_reglement, mode: g.mode, mode_libelle: mlib[g.mode] || g.mode,
         resident: `${res.nom || ''}${res.prenom ? ' ' + res.prenom : ''}`.trim() || '—',
         compte: res.compte_comptable || null };
-      let resteRegl = Number(g.montant || 0);
+      let resteRegl = Math.abs(Number(g.montant || 0));
       for (const a of affs) {
         const part = r2(Math.min(Number(a.montant || 0), resteRegl));
         if (part <= 0) continue;
         if (a.reprise_id) {
           resteRegl = r2(resteRegl - part);
-          reprises = r2(reprises + part);
-          detail.push({ ...base, montant: part, nature: 'reprise', libelle: 'Solde repris (déjà déclaré)', ventilation: {} });
+          reprises = r2(reprises + sg * part);
+          pousser({ ...base, montant: part, nature: 'reprise', libelle: 'Solde repris (déjà déclaré)', ventilation: {} });
           continue;
         }
         const f = fmap[a.facture_id];
@@ -138,7 +147,7 @@ router.get('/tva-encaissements', requireRole('admin', 'comptabilite'), async (re
             const l = tl.find((y) => y.index === Number(x.index));
             const mt = Math.min(Number(x.montant || 0), part - precis);
             if (!l || mt <= 0) continue;
-            ajouter(l.taux, mt);
+            aj(l.taux, mt);
             dSplit[l.taux] = r2((dSplit[l.taux] || 0) + mt);
             precis += mt;
             libLignes.push(l.designation);
@@ -152,21 +161,21 @@ router.get('/tva-encaissements', requireRole('admin', 'comptabilite'), async (re
           for (const [taux, ttcTaux] of Object.entries(repart)) {
             const enc = resteGlobal * (ttcTaux / totTtc);
             if (enc <= 0) continue;
-            ajouter(Number(taux), enc);
+            aj(Number(taux), enc);
             dSplit[Number(taux)] = r2((dSplit[Number(taux)] || 0) + enc);
           }
         }
-        detail.push({ ...base, montant: part, nature: 'facture', facture: f.numero, ventilation: dSplit,
+        pousser({ ...base, montant: part, nature: 'facture', facture: f.numero, ventilation: dSplit,
           ...(libLignes.length ? { libelle: libLignes.join(', ') } : {}) });
       }
       if (resteRegl > 0.004) {
         if (tauxNonReparti != null && Number.isFinite(tauxNonReparti)) {
-          ajouter(tauxNonReparti, resteRegl);
-          detail.push({ ...base, montant: resteRegl, nature: 'non_reparti', libelle: `Non lettré, compté à ${tauxNonReparti} %`,
+          aj(tauxNonReparti, resteRegl);
+          pousser({ ...base, montant: resteRegl, nature: 'non_reparti', libelle: `Non lettré, compté à ${tauxNonReparti} %`,
             ventilation: { [tauxNonReparti]: resteRegl } });
         } else {
-          nonVentile = r2(nonVentile + resteRegl);
-          detail.push({ ...base, montant: resteRegl, nature: 'non_reparti', libelle: 'Non lettré (TVA non calculée)', ventilation: {} });
+          nonVentile = r2(nonVentile + sg * resteRegl);
+          pousser({ ...base, montant: resteRegl, nature: 'non_reparti', libelle: 'Non lettré (TVA non calculée)', ventilation: {} });
         }
       }
     }

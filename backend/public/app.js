@@ -668,7 +668,7 @@ function chargerPdfJs() {
   });
 }
 
-const routes = { dashboard: vueDashboard, carte: vueCarte, residents: vueResidents, emplacements: vueEmplacements, contrats: vueContrats, factures: vueFactures, reglements: vueReglements, impayes: vueImpayes, compteurs: vueCompteurs, messagerie: vueMessagerie, compta: vueCompta, remises: vueRemises, signatures: vueSignatures, parametres: vueParametres, administration: vueAdministration,
+const routes = { dashboard: vueDashboard, carte: vueCarte, residents: vueResidents, emplacements: vueEmplacements, contrats: vueContrats, factures: vueFactures, reglements: vueReglements, impayes: vueImpayes, compteurs: vueCompteurs, messagerie: vueMessagerie, compta: vueCompta, banque: vueBanque, remises: vueRemises, signatures: vueSignatures, parametres: vueParametres, administration: vueAdministration,
   equipe: vueEquipe, stock: vueStock, 'equipe-messages': vueEquipeMessages, salaries: vueSalaries, caisse: vueCaisse, 'mes-messages': vueMesMessages };
 /* ---- Menu a 8 entrees ----
    Chaque entree du menu regroupe des ecrans voisins, presentes en onglets
@@ -679,6 +679,7 @@ const GROUPES_NAV = {
   residents: [['residents', 'Résidents'], ['contrats', 'Contrats'], ['signatures', 'Signatures']],
   factures: [['factures', 'Factures'], ['reglements', 'Règlements'], ['remises', 'Remises en banque'], ['impayes', 'Impayés']],
   parametres: [['parametres', 'Camping'], ['administration', 'Utilisateurs', 'admin']],
+  compta: [['compta', 'Compta & TVA'], ['banque', 'Rapprochement bancaire']],
   equipe: [['equipe', 'Ventes'], ['stock', 'Stock'], ['equipe-messages', 'Messages'], ['salaries', 'Salariés']],
 };
 function groupeNav(name) {
@@ -7874,6 +7875,7 @@ async function vueCompta() {
       <a class="raccourci" href="#/remises"><span class="rc-ic">⇩</span><span><strong>Remise en banque</strong><small>Chèques, ANCV à déposer</small></span></a>
       <button class="raccourci" data-act="allerTva"><span class="rc-ic">%</span><span><strong>TVA du mois</strong><small>Sur les encaissements</small></span></button>
       <button class="raccourci" data-act="exporterCiel"><span class="rc-ic">⇪</span><span><strong>Export Ciel Compta</strong><small>Écritures du mois dernier</small></span></button>
+      <a class="raccourci" href="#/banque"><span class="rc-ic">⇄</span><span><strong>Rapprochement bancaire</strong><small>Pointer le relevé de la banque</small></span></a>
     </div>
 
     <div class="card" id="carte-tva">
@@ -8210,6 +8212,183 @@ window.imprimerTva = () => {
     th,td{border-bottom:1px solid #ddd;padding:5px 6px;text-align:left}.right{text-align:right}.muted{color:#777}summary{font-weight:600;margin-top:12px}</style>
     </head><body><p class="muted">${esc((CAMPINGS.find((c) => c.id === ACTIVE_CAMPING) || {}).nom || '')}</p>${clone.innerHTML}</body></html>`);
   w.document.close(); w.focus(); setTimeout(() => w.print(), 300);
+};
+
+/* ==================== RAPPROCHEMENT BANCAIRE ====================
+   On importe le relevé de la banque (CSV ou OFX). Chaque crédit est pointé
+   sur ce qui l'explique : bordereau de remise, virement d'un résident, lot
+   de cartes bancaires. Locamp propose, on valide d'un clic. Ce qui reste
+   non pointé, d'un côté comme de l'autre, est ce qu'il faut regarder. */
+let BQ_FILTRE = 'a_pointer';
+let BQ_DATA = null;
+async function vueBanque() {
+  $('#main').innerHTML = `
+    <div class="page-head"><div><div class="eyebrow">Comptabilité</div><h1>Rapprochement bancaire</h1>
+      <div class="muted" style="font-size:13.5px;margin-top:4px">Le relevé de la banque, pointé sur vos remises et vos encaissements.</div></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn btn-primary" data-act="bqChoisirFichier">Importer un relevé</button>
+        <input type="file" id="bq-fichier" accept=".csv,.txt,.ofx,.qfx,text/csv" style="display:none">
+      </div></div>
+    <div id="bq-zone"><p class="muted">Chargement…</p></div>`;
+  $('#bq-fichier').addEventListener('change', bqImporter);
+  bqCharger();
+}
+window.bqChoisirFichier = () => $('#bq-fichier')?.click();
+
+async function bqImporter(e) {
+  const f = e.target.files && e.target.files[0];
+  if (!f) return;
+  try {
+    const buf = await f.arrayBuffer();
+    // Les banques exportent souvent en Windows-1252 (« Libellé » avec é sur un octet).
+    let texte;
+    try { texte = new TextDecoder('utf-8', { fatal: true }).decode(buf); }
+    catch { texte = new TextDecoder('windows-1252').decode(buf); }
+    const r = await api('/api/banque/import', { method: 'POST', body: { texte, fichier: f.name } });
+    toast(`${r.lues} opération${r.lues > 1 ? 's' : ''} lue${r.lues > 1 ? 's' : ''}${r.du ? ` (du ${dfr(r.du)} au ${dfr(r.au)})` : ''} · ${r.ajoutees} nouvelle${r.ajoutees > 1 ? 's' : ''}${r.deja ? ` · ${r.deja} déjà importée${r.deja > 1 ? 's' : ''}` : ''}`);
+    BQ_FILTRE = 'a_pointer';
+    bqCharger();
+  } catch (err) { toast(err.message, true); }
+  e.target.value = '';
+}
+
+async function bqCharger() {
+  const zone = $('#bq-zone');
+  if (!zone) return;
+  try { BQ_DATA = await api('/api/banque'); }
+  catch (err) { zone.innerHTML = `<div class="card"><p class="form-error" style="margin:0">${esc(err.message)}</p></div>`; return; }
+  bqAfficher();
+}
+
+function bqAfficher() {
+  const zone = $('#bq-zone');
+  const { lignes, attendus } = BQ_DATA;
+  if (!lignes.length) {
+    zone.innerHTML = `<div class="card"><h2 style="margin-top:0">Pour commencer</h2>
+      <ol style="margin:8px 0 0;padding-left:20px;line-height:1.7">
+        <li>Dans l’espace en ligne de votre banque, ouvrez le compte et cherchez <strong>« Télécharger »</strong> ou <strong>« Exporter les opérations »</strong>.</li>
+        <li>Choisissez le format <strong>CSV</strong> (ou « Excel », « tableur ») — ou <strong>OFX</strong> si la banque le propose — et la période voulue.</li>
+        <li>Revenez ici : <strong>« Importer un relevé »</strong>. Une même opération importée deux fois n’est comptée qu’une fois.</li>
+      </ol></div>`;
+    return;
+  }
+  const n = (s) => lignes.filter((l) => l.statut === s).length;
+  const sures = lignes.filter((l) => l.statut === 'a_pointer' && bqSure(l));
+  const filtres = [['a_pointer', 'À pointer', n('a_pointer')], ['pointee', 'Pointées', n('pointee')], ['ignoree', 'Ignorées', n('ignoree')], ['tout', 'Tout', lignes.length]];
+  const vis = lignes.filter((l) => BQ_FILTRE === 'tout' || l.statut === BQ_FILTRE);
+  const totAtt = attendus.reduce((s, a) => s + a.montant, 0);
+  zone.innerHTML = `
+    <div class="card bandeau" style="display:flex;padding:0;margin-bottom:14px;flex-wrap:wrap">
+      <div style="flex:1;padding:13px 18px;min-width:160px"><div class="muted" style="font-size:13px">À pointer</div><div style="font-size:22px;margin-top:4px;${n('a_pointer') ? 'color:var(--laiton);font-weight:600' : ''}">${n('a_pointer')}</div></div>
+      <div style="flex:1;padding:13px 18px;border-left:1px solid var(--hairline);min-width:160px"><div class="muted" style="font-size:13px">Pointées</div><div style="font-size:22px;margin-top:4px">${n('pointee')}</div></div>
+      <div style="flex:1;padding:13px 18px;border-left:1px solid var(--hairline);min-width:200px"><div class="muted" style="font-size:13px">Attendus, pas vus à la banque</div><div style="font-size:22px;margin-top:4px;${attendus.length ? 'color:var(--rouge);font-weight:600' : ''}">${attendus.length ? eur(totAtt) : '—'}</div></div>
+    </div>
+    <div class="card">
+      <div class="card-actions" style="flex-wrap:wrap;gap:10px">
+        <div class="enc-modes">${filtres.map(([k, l, c]) => `<button class="enc-mode${k === BQ_FILTRE ? ' on' : ''}" data-act="bqFiltrer" data-a1="${k}">${l} <span class="map-count">${c}</span></button>`).join('')}</div>
+        ${sures.length ? `<button class="btn btn-primary btn-sm" data-act="bqValiderSures">Valider les ${sures.length} correspondance${sures.length > 1 ? 's' : ''} sûre${sures.length > 1 ? 's' : ''}</button>` : ''}
+      </div>
+      <table style="margin-top:10px"><thead><tr><th>Date</th><th>Libellé de la banque</th><th class="right">Montant</th><th>Correspond à</th><th></th></tr></thead>
+      <tbody>${vis.map(bqLigne).join('') || '<tr><td colspan="5" class="muted">Rien ici.</td></tr>'}</tbody></table>
+    </div>
+    ${attendus.length ? `<div class="card">
+      <h2>Attendus à la banque, pas encore vus sur le relevé</h2>
+      <p class="muted" style="margin-top:4px">Remises déposées et virements ou cartes enregistrés il y a plus de 5 jours, sans ligne correspondante dans les relevés importés. Importez un relevé plus récent, ou vérifiez qu’ils sont bien arrivés.</p>
+      <table><thead><tr><th>Date</th><th>Quoi</th><th class="right">Montant</th></tr></thead>
+      <tbody>${attendus.map((a) => `<tr><td class="muted">${dfr(a.date)}</td><td>${esc(a.libelle)}</td><td class="right"><strong>${eur(a.montant)}</strong></td></tr>`).join('')}</tbody></table>
+    </div>` : ''}`;
+}
+// Sûre : une seule proposition, ou la première nettement devant la deuxième.
+function bqSure(l) {
+  const p = l.propositions || [];
+  return p.length && p[0].score >= 75 && (p.length === 1 || p[0].score - p[1].score >= 20);
+}
+function bqLigne(l) {
+  const credit = l.montant > 0;
+  const mt = `<td class="right" style="font-variant-numeric:tabular-nums;font-weight:600;color:${credit ? 'var(--vert, #2E7D4F)' : 'var(--rouge)'}">${credit ? '+' : ''}${eur(l.montant)}</td>`;
+  let quoi = '', act = '';
+  if (l.statut === 'pointee') {
+    quoi = `<span class="etiq vert">pointée</span> <span style="font-size:13px">${esc((l.pointe_sur || []).join(', '))}</span>`;
+    act = `<button class="btn btn-ghost btn-sm" data-act="bqDepointer" data-a1="${l.id}">Défaire</button>`;
+  } else if (l.statut === 'ignoree') {
+    quoi = '<span class="etiq gris">ignorée</span>';
+    act = `<button class="btn btn-ghost btn-sm" data-act="bqDepointer" data-a1="${l.id}">Défaire</button>`;
+  } else if (!credit) {
+    quoi = '<span class="muted" style="font-size:13px">Sortie d’argent (frais, prélèvement…)</span>';
+    act = `<button class="btn btn-ghost btn-sm" data-act="bqIgnorer" data-a1="${l.id}">Ignorer</button>`;
+  } else {
+    const p = (l.propositions || [])[0];
+    quoi = p ? `<span style="font-size:13px">${bqSure(l) ? '' : '<span class="muted">Peut-être : </span>'}${esc(p.libelle)}</span>`
+      : '<span style="font-size:13px;color:var(--laiton)">Rien trouvé : encaissement pas encore saisi ?</span>';
+    act = `${p ? `<button class="btn btn-primary btn-sm" data-act="bqValider" data-a1="${l.id}">Valider</button>` : ''}
+      <button class="btn btn-ghost btn-sm" data-act="bqAutre" data-a1="${l.id}">${p ? 'Autre…' : 'Choisir…'}</button>
+      <button class="btn btn-ghost btn-sm" data-act="bqIgnorer" data-a1="${l.id}">Ignorer</button>`;
+  }
+  return `<tr><td class="muted" style="white-space:nowrap">${dfr(l.date_operation)}</td><td style="font-size:13px">${esc(l.libelle)}</td>${mt}<td>${quoi}</td><td class="right" style="white-space:nowrap">${act}</td></tr>`;
+}
+window.bqFiltrer = (k) => { BQ_FILTRE = k; bqAfficher(); };
+async function bqPointer(id, prop) {
+  await api(`/api/banque/${id}/pointer`, { method: 'POST', body: { type: prop.type, ids: prop.ids } });
+}
+window.bqValider = async (id) => {
+  const l = BQ_DATA.lignes.find((x) => x.id === id);
+  try { await bqPointer(id, l.propositions[0]); toast('Ligne pointée'); bqCharger(); } catch (e) { toast(e.message, true); }
+};
+window.bqValiderSures = async () => {
+  const sures = BQ_DATA.lignes.filter((l) => l.statut === 'a_pointer' && bqSure(l));
+  const utilises = new Set();
+  let ok = 0;
+  for (const l of sures) {
+    const p = l.propositions[0];
+    if (p.ids.some((x) => utilises.has(x))) continue;   // deux lignes pour un même encaissement : on laisse choisir
+    try { await bqPointer(l.id, p); p.ids.forEach((x) => utilises.add(x)); ok++; } catch { /* laissée à pointer */ }
+  }
+  toast(`${ok} ligne${ok > 1 ? 's' : ''} pointée${ok > 1 ? 's' : ''}`);
+  bqCharger();
+};
+window.bqIgnorer = async (id) => {
+  try { await api(`/api/banque/${id}/ignorer`, { method: 'POST' }); bqCharger(); } catch (e) { toast(e.message, true); }
+};
+window.bqDepointer = async (id) => {
+  try { await api(`/api/banque/${id}/depointer`, { method: 'POST' }); toast('Ligne remise à pointer'); bqCharger(); } catch (e) { toast(e.message, true); }
+};
+window.bqAutre = async (id) => {
+  const l = BQ_DATA.lignes.find((x) => x.id === id);
+  let c;
+  try { c = await api(`/api/banque/${id}/candidats`); } catch (e) { toast(e.message, true); return; }
+  openDrawer(`
+    <h2>Pointer cette ligne</h2>
+    <div class="enc-du" style="margin-top:10px"><div style="display:flex;justify-content:space-between;gap:10px">
+      <span>${dfr(l.date_operation)} · ${esc(l.libelle)}</span><strong>${eur(l.montant)}</strong></div></div>
+    ${c.remises.length ? `<div class="enc-lab" style="margin-top:16px">Un bordereau de remise</div>
+      ${c.remises.map((r) => `<label class="enc-ligne" style="margin-top:6px"><input type="radio" name="bq-c" value="remise:${r.id}" data-m="${r.montant}">
+        <span>${esc(r.libelle)} <span class="muted">· ${dfr(r.date)}</span></span><span>${eur(r.montant)}</span></label>`).join('')}` : ''}
+    <div class="enc-lab" style="margin-top:16px">Ou un ou plusieurs encaissements</div>
+    ${c.reglements.map((g) => `<label class="enc-ligne" style="margin-top:6px"><input type="checkbox" name="bq-g" value="${g.id}" data-m="${g.montant}">
+      <span>${esc(g.libelle)} <span class="muted">· ${dfr(g.date)}</span></span><span>${eur(g.montant)}</span></label>`).join('') || '<p class="muted" style="font-size:13px">Aucun encaissement libre autour de cette date.</p>'}
+    <p id="bq-somme" style="margin:14px 0 0;font-size:14px"></p>
+    <button class="btn btn-primary btn-block" id="bq-ok" style="margin-top:10px" disabled>Pointer</button>
+    <p class="muted" style="font-size:12.5px;margin-top:10px">Rien ne correspond ? L’encaissement n’a peut-être pas été saisi : enregistrez-le (« Encaisser un paiement »), puis revenez ici.</p>`);
+  const d = $('#drawer-content');
+  const maj = () => {
+    const r = d.querySelector('input[name=bq-c]:checked');
+    if (r) d.querySelectorAll('input[name=bq-g]').forEach((x) => { x.checked = false; });
+    const tot = r ? Number(r.dataset.m) : [...d.querySelectorAll('input[name=bq-g]:checked')].reduce((s, x) => s + Number(x.dataset.m), 0);
+    const ok = Math.abs(Math.round(tot * 100) - Math.round(l.montant * 100)) <= 0;
+    $('#bq-somme').innerHTML = `Choisi : <strong>${eur(tot)}</strong> sur ${eur(l.montant)} ${ok ? '<span class="etiq vert">ça tombe juste</span>' : tot ? `<span class="muted">(écart ${eur(Math.round((l.montant - tot) * 100) / 100)})</span>` : ''}`;
+    $('#bq-ok').disabled = !ok;
+  };
+  d.addEventListener('change', (e) => {
+    if (e.target.name === 'bq-g' && e.target.checked) d.querySelectorAll('input[name=bq-c]').forEach((x) => { x.checked = false; });
+    maj();
+  });
+  $('#bq-ok').addEventListener('click', async () => {
+    const r = d.querySelector('input[name=bq-c]:checked');
+    const prop = r ? { type: 'remise', ids: [r.value.split(':')[1]] }
+      : { type: 'reglements', ids: [...d.querySelectorAll('input[name=bq-g]:checked')].map((x) => x.value) };
+    try { await bqPointer(id, prop); closeDrawer(); toast('Ligne pointée'); bqCharger(); } catch (e) { toast(e.message, true); }
+  });
+  maj();
 };
 
 /* ---------- go ---------- */
