@@ -103,4 +103,52 @@ router.post('/cloture-fiscale', async (req, res) => {
   }
 });
 
+/* POST /api/cron/tout
+   Un seul Cron Job Render, toutes les 15 minutes, au lieu de cinq : la route
+   regarde l'heure de Paris et lance ce qui est dû dans ce quart d'heure.
+     toutes les 15 min      notifications retenues
+     05:00                  clôture fiscale de la veille
+     06:00 le 1er du mois   facturation mensuelle
+     07:00                  relances (si activées dans le camping)
+     08:00                  échéances (assurances, fins de contrat)
+   Chaque tâche ne tourne qu'au premier quart d'heure de son heure ; une
+   erreur dans l'une n'empêche pas les autres. ?heure=HH:MM pour essayer. */
+function heureParis(d = new Date()) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('fr-FR', { timeZone: 'Europe/Paris', hour12: false,
+    day: '2-digit', hour: '2-digit', minute: '2-digit' }).formatToParts(d).map((x) => [x.type, x.value]));
+  return { jour: Number(p.day), h: Number(p.hour) % 24, m: Number(p.minute) };
+}
+function tachesDues({ jour, h, m }) {
+  const debut = m < 15;
+  const dues = ['notifs-differees'];
+  if (debut && h === 5) dues.push('cloture-fiscale');
+  if (debut && h === 6 && jour === 1) dues.push('facturation-mensuelle');
+  if (debut && h === 7) dues.push('relances');
+  if (debut && h === 8) dues.push('echeances');
+  return dues;
+}
+router.post('/tout', async (req, res) => {
+  const t = heureParis();
+  const essai = String(req.query.heure || '').match(/^(\d{1,2}):(\d{2})$/);
+  if (essai) { t.h = Number(essai[1]); t.m = Number(essai[2]); }
+  if (req.query.jour) t.jour = Number(req.query.jour);
+  const dues = tachesDues(t);
+  const resultats = {};
+  for (const nom of dues) {
+    const layer = router.stack.find((l) => l.route && l.route.path === '/' + nom && l.route.methods.post);
+    resultats[nom] = await new Promise((ok) => {
+      const fauxRes = {
+        statusCode: 200,
+        status(c) { this.statusCode = c; return this; },
+        json(b) { ok(this.statusCode >= 400 ? { erreur: (b && b.error) || 'Erreur' } : b); return this; },
+      };
+      Promise.resolve(layer.route.stack[0].handle({ ...req, query: {}, body: {} }, fauxRes, () => ok({ erreur: 'non traité' })))
+        .catch((e) => ok({ erreur: e.message }));
+    });
+  }
+  console.log(`[cron:tout] ${String(t.h).padStart(2, '0')}:${String(t.m).padStart(2, '0')} → ${dues.join(', ')}`);
+  res.json({ heure_paris: `${String(t.h).padStart(2, '0')}:${String(t.m).padStart(2, '0')}`, taches: dues, resultats });
+});
+
+router.tachesDues = tachesDues;
 module.exports = router;
