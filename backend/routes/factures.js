@@ -226,10 +226,24 @@ router.get('/nuits', async (req, res) => {
     ]);
     if (resR.error) throw resR.error;
     const nums = {}; (empR.data || []).forEach((e) => { nums[e.id] = e.numero; });
+    // Absences acceptées sur ce mois dont les nuits restent à retirer (rappel).
+    const absences = {};
+    try {
+      const debut = `${periode}-01`;
+      const fin = new Date(Date.UTC(y, m, 1)).toISOString().slice(0, 10);
+      const { data: abs } = await supabase.from('absences_declarees').select('resident_id,date_depart,date_retour,ajustements')
+        .eq('camping_id', req.activeCampingId).eq('statut', 'acceptee').lt('date_depart', fin).gte('date_retour', debut);
+      const { nuitsParMois } = require('../lib/absences');
+      for (const a of (abs || [])) {
+        if ((a.ajustements || {}).fait_le) continue;
+        const n = nuitsParMois(a.date_depart, a.date_retour)[periode] || 0;
+        if (n) absences[a.resident_id] = (absences[a.resident_id] || 0) + n;
+      }
+    } catch { /* table absente : pas de rappel */ }
     const residents = (resR.data || []).filter((r) => r.emplacement_id).map((r) => {
       const { personnes, nuits } = taxeSejourResident(r, periode, jours);
       return { id: r.id, nom: r.nom, prenom: r.prenom, emplacement: nums[r.emplacement_id] ?? null,
-        adultes: personnes, nuits, saisi: (r.foyer?.nuits || {})[periode] != null };
+        adultes: personnes, nuits, saisi: (r.foyer?.nuits || {})[periode] != null, absence: absences[r.id] || 0 };
     }).sort((a, b) => String(a.emplacement ?? '').localeCompare(String(b.emplacement ?? ''), 'fr', { numeric: true }));
     res.json({ periode, jours, residents });
   } catch (e) { console.error('[factures:nuits-get]', e.message); res.status(500).json({ error: 'Erreur serveur' }); }

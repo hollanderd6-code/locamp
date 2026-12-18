@@ -2423,7 +2423,7 @@ async function vueResidents() {
 
 /* ---------- Fiche client (pleine page) ---------- */
 async function vueFicheClient(id) {
-  const [{ resident: r, emplacement, documents }, { factures }, { reglements }, presRes, synRes, msgRes, cfgRes, ctrRes] = await Promise.all([
+  const [{ resident: r, emplacement, documents }, { factures }, { reglements }, presRes, synRes, msgRes, cfgRes, ctrRes, absRes] = await Promise.all([
     api('/api/residents/' + id),
     api('/api/factures?resident_id=' + id + exQSand()),
     api('/api/reglements?resident_id=' + id + exQSand()),
@@ -2432,7 +2432,9 @@ async function vueFicheClient(id) {
     api('/api/messages?resident_id=' + id).catch(() => ({ messages: null })),
     api('/api/factures/config/' + id).catch(() => ({ facturation: {} })),
     api('/api/contrats?resident_id=' + id).catch(() => ({ contrats: [] })),
+    api('/api/absences?resident_id=' + id).catch(() => ({ absences: [] })),
   ]);
+  const absRappels = (absRes.absences || []).filter((a) => a.a_reporter || a.statut === 'envoyee');
   const lesContrats = (ctrRes.contrats || []).filter((c) => c.statut !== 'annule');
   // Sans montant propre : le tarif du camping (selon le foyer) s'applique.
   const parTarifCamping = cfgRes.source === 'camping';
@@ -2514,6 +2516,20 @@ async function vueFicheClient(id) {
           : ''}
       </div>
     </div>
+
+    ${absRappels.map((a) => {
+      const mois = Object.entries(a.mois || {}).map(([p, k]) => `${k} nuit${k > 1 ? 's' : ''} en ${moisLib(p)}`).join(', ');
+      const cadre = 'border-left:3px solid #B7791F;padding:12px 16px;margin-bottom:12px;display:flex;gap:12px;align-items:center;flex-wrap:wrap';
+      return a.statut === 'envoyee'
+        ? `<div class="card" style="${cadre}">
+            <span style="flex:1;min-width:240px"><strong>Absence déclarée</strong> du ${dfr(a.date_depart)} au ${dfr(a.date_retour)} (${mois}) — à accepter ou refuser.</span>
+            <a class="btn btn-ghost btn-sm" href="#/absences">Voir la déclaration</a></div>`
+        : `<div class="card" style="${cadre}">
+            <span style="flex:1;min-width:240px"><strong>Taxe de séjour : nuits à retirer.</strong> Absence acceptée du ${dfr(a.date_depart)} au ${dfr(a.date_retour)} — ${mois}.
+              <span class="muted">À faire dans Tarif du camping › Taxe de séjour › Nuits du mois.</span></span>
+            <a class="btn btn-ghost btn-sm" href="#/parametres">Nuits du mois</a>
+            <button class="btn btn-primary btn-sm" data-act="absFait" data-a1="${a.id}" data-a2="${id}">Nuits retirées ✓</button></div>`;
+    }).join('')}
 
     ${syn ? `
     <div class="synth">
@@ -6427,7 +6443,7 @@ function chargerNuitsTaxe() {
       <table><thead><tr><th>Empl.</th><th>Résident</th><th class="right">Adultes</th><th class="right">Nuits (sur ${r.jours})</th></tr></thead>
       <tbody>${r.residents.map((x) => `<tr data-id="${x.id}">
         <td data-l="Empl.">${esc(String(x.emplacement ?? ''))}</td>
-        <td data-l="Résident">${esc(`${x.prenom || ''} ${x.nom || ''}`.trim())}</td>
+        <td data-l="Résident">${esc(`${x.prenom || ''} ${x.nom || ''}`.trim())}${x.absence ? ` <span class="etiq ambre" title="Absence acceptée : retirez ces nuits, puis « Nuits retirées » dans Facturation › Absences">absent ${x.absence} nuit${x.absence > 1 ? 's' : ''} — à retirer</span>` : ''}</td>
         <td class="right" data-l="Adultes">${x.adultes}</td>
         <td class="right" data-l="Nuits"><input type="number" min="0" max="${r.jours}" step="1" value="${x.nuits}" style="width:64px"></td></tr>`).join('')}</tbody></table>
       <div style="margin-top:12px"><button class="btn btn-primary" id="btn-nuits" disabled>Enregistrer les nuits</button></div>`;
@@ -6605,7 +6621,7 @@ async function vueParametres() {
         <div class="full"><button class="btn btn-primary">Enregistrer la taxe</button></div>
       </form>
       <h3 style="margin:22px 0 4px">Nuits du mois</h3>
-      <p class="muted" style="margin:0">Par défaut, tout le mois. Si un résident est absent, indiquez ses nuits de présence avant de générer les factures. Les absences déclarées depuis l\u2019espace locataire et acceptées (<a href="#/absences">Facturation › Absences</a>) sont déjà retirées ici.</p>
+      <p class="muted" style="margin:0">Par défaut, tout le mois. Si un résident est absent, indiquez ses nuits de présence avant de générer les factures. Une absence acceptée (<a href="#/absences">Facturation › Absences</a>) est signalée ici : retirez ses nuits vous-même.</p>
       <label style="display:inline-flex;gap:8px;align-items:center;margin-top:10px">Mois <input id="ts-mois" type="month"></label>
       <div id="ts-nuits" class="muted" style="margin-top:10px">Chargement&hellip;</div>
     </div>
@@ -8294,7 +8310,7 @@ function absAfficher() {
   const vis = ABS_DATA.filter((a) => ABS_FILTRE === 'tout' || a.statut === ABS_FILTRE);
   $('#abs-zone').innerHTML = `<div class="card">
     <div class="enc-modes">${filtres.map(([k, l, c]) => `<button class="enc-mode${k === ABS_FILTRE ? ' on' : ''}" data-act="absFiltrer" data-a1="${k}">${l} <span class="map-count">${c}</span></button>`).join('')}</div>
-    <table style="margin-top:12px"><thead><tr><th>Résident</th><th>Absence</th><th>Nuits retirées</th><th>Signée le</th><th>Statut</th><th></th></tr></thead>
+    <table style="margin-top:12px"><thead><tr><th>Résident</th><th>Absence</th><th>Nuits d’absence</th><th>Signée le</th><th>Statut</th><th></th></tr></thead>
     <tbody>${vis.map((a) => {
       const st = ABS_ST[a.statut] || [a.statut, 'gris'];
       const mois = Object.entries(a.mois || {}).map(([p, k]) => `${k} en ${moisLib(p)}`).join(', ');
@@ -8303,15 +8319,16 @@ function absAfficher() {
         <td data-l="Absence">du ${dfr(a.date_depart)} au ${dfr(a.date_retour)}${a.motif ? `<div class="muted" style="font-size:12.5px">${esc(a.motif)}</div>` : ''}</td>
         <td data-l="Nuits"><strong>${a.nuits}</strong> <span class="muted" style="font-size:12.5px">(${esc(mois)})</span></td>
         <td data-l="Signée" class="muted">${dfr(String(a.signe_le).slice(0, 10))}</td>
-        <td data-l="Statut"><span class="etiq ${st[1]}">${st[0]}</span>${a.statut === 'refusee' && a.reponse ? `<div class="muted" style="font-size:12px;margin-top:3px">${esc(a.reponse)}</div>` : ''}</td>
+        <td data-l="Statut"><span class="etiq ${st[1]}">${st[0]}</span>${a.a_reporter ? '<div style="font-size:12px;margin-top:3px;color:#B7791F">nuits à retirer</div>' : ''}${a.statut === 'refusee' && a.reponse ? `<div class="muted" style="font-size:12px;margin-top:3px">${esc(a.reponse)}</div>` : ''}</td>
         <td class="right" style="white-space:nowrap">
           <button class="btn btn-ghost btn-sm" data-act="absPdf" data-a1="${a.id}">Attestation</button>
           ${a.statut === 'envoyee' ? `<button class="btn btn-primary btn-sm" data-act="absAccepter" data-a1="${a.id}">Accepter</button>
             <button class="btn btn-ghost btn-sm" data-act="absRefuser" data-a1="${a.id}">Refuser</button>`
-          : `<button class="btn btn-ghost btn-sm" data-act="absRouvrir" data-a1="${a.id}">${a.statut === 'acceptee' ? 'Annuler l’acceptation' : 'Rouvrir'}</button>`}
+          : `${a.a_reporter ? `<button class="btn btn-primary btn-sm" data-act="absFait" data-a1="${a.id}" title="Les nuits ont été retirées dans Nuits du mois">Nuits retirées ✓</button>` : ''}
+            <button class="btn btn-ghost btn-sm" data-act="absRouvrir" data-a1="${a.id}">${a.statut === 'acceptee' ? 'Annuler l’acceptation' : 'Rouvrir'}</button>`}
         </td></tr>`;
     }).join('') || `<tr><td colspan="6" class="muted">${ABS_FILTRE === 'envoyee' ? 'Aucune déclaration à traiter.' : 'Rien ici.'}</td></tr>`}</tbody></table>
-    <p class="muted" style="font-size:12.5px;margin-top:12px">Accepter retire ces nuits de la taxe de séjour (pour tout le foyer) dans <a href="#/parametres">Tarif du camping › Taxe de séjour › Nuits du mois</a>, où vous pouvez encore les ajuster. Les factures déjà faites ne changent pas d’elles-mêmes.</p>
+    <p class="muted" style="font-size:12.5px;margin-top:12px">Accepter ne change pas les nuits : retirez-les vous-même dans <a href="#/parametres">Tarif du camping › Taxe de séjour › Nuits du mois</a>, puis cliquez « Nuits retirées ✓ ». En attendant, un rappel s’affiche sur la fiche du locataire et dans Nuits du mois.</p>
   </div>`;
 }
 window.absFiltrer = (k) => { ABS_FILTRE = k; absAfficher(); };
@@ -8322,13 +8339,17 @@ window.absPdf = (id) => {
 window.absAccepter = async (id) => {
   try {
     const r = await api(`/api/absences/${id}/accepter`, { method: 'POST' });
-    const f = (r.factures || []);
-    if (f.length) {
-      const br = f.filter((x) => x.statut === 'brouillon').length;
-      toast(`Absence acceptée. Attention : ${f.length} facture${f.length > 1 ? 's' : ''} de ces mois existe${f.length > 1 ? 'nt' : ''} déjà`
-        + (br ? ' — supprimez et régénérez le brouillon, ou corrigez la ligne de taxe' : ' — faites un avoir sur la taxe de séjour'), true);
-    } else toast('Absence acceptée : nuits retirées de la taxe de séjour');
+    const mois = Object.entries(r.mois || {}).map(([p, k]) => `${k} en ${moisLib(p)}`).join(', ');
+    const f = r.factures || [];
+    toast(`Absence acceptée. Nuits à retirer : ${mois}.` + (f.length ? ` Une facture de ce mois existe déjà : ${f.some((x) => x.statut === 'brouillon') ? 'corrigez le brouillon' : 'faites un avoir'}.` : ''), !!f.length);
     absCharger();
+  } catch (e) { toast(e.message, true); }
+};
+window.absFait = async (id, residentId) => {
+  try {
+    await api(`/api/absences/${id}/fait`, { method: 'POST' });
+    toast('Rappel retiré');
+    if (residentId) vueFicheClient(residentId); else absCharger();
   } catch (e) { toast(e.message, true); }
 };
 window.absRefuser = (id) => {
@@ -8345,7 +8366,7 @@ window.absRefuser = (id) => {
 };
 window.absRouvrir = async (id) => {
   const a = ABS_DATA.find((x) => x.id === id);
-  if (a && a.statut === 'acceptee' && !confirm('Annuler l’acceptation ? Les nuits seront de nouveau comptées dans la taxe de séjour.')) return;
+  if (a && a.statut === 'acceptee' && !confirm('Annuler l’acceptation ? Si vous aviez déjà retiré les nuits, remettez-les dans Nuits du mois.')) return;
   try { await api(`/api/absences/${id}/rouvrir`, { method: 'POST' }); toast('Déclaration remise à traiter'); absCharger(); } catch (e) { toast(e.message, true); }
 };
 
