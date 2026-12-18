@@ -1,202 +1,208 @@
 [
   {
     "ecran": "gestion-ordi-00-connexion",
-    "ms": 4285,
+    "ms": 4190,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-01-dashboard",
-    "ms": 697,
+    "ms": 694,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-02-carte",
-    "ms": 761,
+    "ms": 1163,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-03-emplacements",
-    "ms": 1170,
+    "ms": 1222,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-04-residents",
-    "ms": 1092,
+    "ms": 1163,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-05-contrats",
-    "ms": 993,
+    "ms": 1095,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-06-signatures",
-    "ms": 1044,
+    "ms": 1017,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-07-factures",
-    "ms": 1424,
+    "ms": 1652,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-08-reglements",
-    "ms": 1076,
+    "ms": 1180,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-09-impayes",
-    "ms": 948,
+    "ms": 1050,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-10-messagerie",
-    "ms": 1016,
+    "ms": 1033,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-11-compteurs",
-    "ms": 713,
+    "ms": 714,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-12-compta",
-    "ms": 880,
+    "ms": 897,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-13-parametres",
-    "ms": 3009,
+    "ms": 2158,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-14-administration",
-    "ms": 718,
+    "ms": 1036,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-00-connexion",
-    "ms": 3771,
+    "ms": 4144,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-01-dashboard",
-    "ms": 730,
+    "ms": 712,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-02-carte",
-    "ms": 763,
+    "ms": 796,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-03-emplacements",
-    "ms": 1238,
+    "ms": 1388,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-04-residents",
-    "ms": 1339,
+    "ms": 1107,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-05-contrats",
-    "ms": 1052,
+    "ms": 1017,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-06-signatures",
-    "ms": 1065,
+    "ms": 1019,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-07-factures",
-    "ms": 1410,
+    "ms": 1374,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-08-reglements",
-    "ms": 1028,
+    "ms": 988,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-09-impayes",
-    "ms": 1083,
+    "ms": 981,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-10-messagerie",
-    "ms": 1057,
+    "ms": 991,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-11-compteurs",
-    "ms": 736,
+    "ms": 752,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-12-compta",
-    "ms": 896,
+    "ms": 915,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-13-parametres",
-    "ms": 2197,
+    "ms": 2247,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-14-administration",
-    "ms": 772,
+    "ms": 735,
     "problemes": []
   },
   {
     "ecran": "portail-tel-00-connexion",
-    "ms": 2863,
-    "problemes": []
+    "ms": 2505,
+    "problemes": [
+      "API 404 GET /api/portail/annonces",
+      "console : Failed to load resource: the server responded with a status of 404 ()"
+    ]
   },
   {
     "ecran": "portail-tel-1-solde",
-    "ms": 741,
+    "ms": 729,
     "problemes": []
   },
   {
     "ecran": "portail-tel-2-factures",
-    "ms": 740,
+    "ms": 745,
     "problemes": []
   },
   {
     "ecran": "portail-tel-3-messages",
-    "ms": 757,
+    "ms": 750,
     "problemes": []
   },
   {
     "ecran": "portail-tel-4-documents",
-    "ms": 761,
+    "ms": 746,
     "problemes": []
   },
   {
     "ecran": "portail-ordi-00-connexion",
-    "ms": 2466,
-    "problemes": []
+    "ms": 2257,
+    "problemes": [
+      "API 404 GET /api/portail/annonces",
+      "console : Failed to load resource: the server responded with a status of 404 ()"
+    ]
   },
   {
     "ecran": "portail-ordi-1-solde",
-    "ms": 686,
+    "ms": 683,
     "problemes": []
   },
   {
     "ecran": "portail-ordi-2-factures",
-    "ms": 687,
+    "ms": 681,
     "problemes": []
   },
   {
     "ecran": "portail-ordi-3-messages",
-    "ms": 702,
+    "ms": 694,
     "problemes": []
   },
   {
     "ecran": "portail-ordi-4-documents",
-    "ms": 697,
+    "ms": 695,
     "problemes": []
   }
 ]
