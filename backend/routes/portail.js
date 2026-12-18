@@ -7,6 +7,7 @@ const { resteReprise } = require('../lib/reprise');
 const { sendEmail } = require('../lib/email');
 const { checkoutFacture } = require('../lib/stripe');
 const { genererPdfFacture, nomFichierFacture } = require('../lib/facturation');
+const { visibleAuLocataire } = require('../lib/factures-visibles');
 const { uploadDocument, signedUrl } = require('../lib/storage');
 const { authResident } = require('../middleware/auth');
 
@@ -203,7 +204,7 @@ router.get('/factures', async (req, res) => {
     if (error) throw error;
     const delai = Number(camping?.parametres?.facturation?.delai_paiement ?? 30);
     const today = new Date();
-    const factures = (data || []).map((f) => {
+    const factures = (data || []).filter((f) => visibleAuLocataire(f)).map((f) => {
       const reste = Math.round((Number(f.total_ttc) - Number(f.montant_regle)) * 100) / 100;
       let date_echeance = null, jours_retard = 0;
       if (f.date_emission) {
@@ -225,7 +226,7 @@ router.get('/factures/:id/pdf', async (req, res) => {
   try {
     const { data: f } = await supabase.from('factures').select('*')
       .eq('camping_id', req.resident.camping_id).eq('resident_id', req.resident.id).eq('id', req.params.id).maybeSingle();
-    if (!f) return res.status(404).json({ error: 'Facture introuvable' });
+    if (!f || !visibleAuLocataire(f)) return res.status(404).json({ error: 'Facture introuvable' });
     const path = f.pdf_path || await genererPdfFacture(req.resident.camping_id, f);
     const url = await signedUrl(path, 120, nomFichierFacture(f, null));
     res.json({ url, expires_in: 120 });
@@ -254,7 +255,7 @@ router.post('/factures/:id/payer', async (req, res) => {
   try {
     const { data: f } = await supabase.from('factures').select('*')
       .eq('camping_id', req.resident.camping_id).eq('resident_id', req.resident.id).eq('id', req.params.id).maybeSingle();
-    if (!f) return res.status(404).json({ error: 'Facture introuvable' });
+    if (!f || !visibleAuLocataire(f)) return res.status(404).json({ error: 'Facture introuvable' });
     const base = process.env.PUBLIC_APP_URL || `https://${req.headers.host}`;
     const out = await checkoutFacture(f, req.resident.camping_id, base);
     if (!out) return res.status(400).json({ error: 'Paiement en ligne non disponible' });
