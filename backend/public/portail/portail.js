@@ -226,6 +226,8 @@ async function chargerEspace() {
     api('/api/portail/messages').catch(() => ({ messages: [] })),
   ]);
   const { resident, emplacement, camping, paiement_en_ligne } = moi;
+  window._taxeSejour = !!moi.taxe_sejour;
+  if (window.absCharger) window.absCharger();
   // Paiement en ligne : masqué dans l'app mobile (conformité Apple Guideline 3.1.1), gardé sur le web.
   window._payok = !!paiement_en_ligne && !window.LOCAMP_NATIVE;
 
@@ -902,6 +904,10 @@ $('#sig-signer').addEventListener('click', async () => {
     if (!notif) return;
     if (notif.type === 'nouveau_message') scrollVers('#fil-messages');
     else if (notif.type === 'nouvelle_facture' || notif.type === 'paiement_confirme') scrollVers('#liste-factures');
+    else if (notif.type === 'absence_traitee') {
+      if (typeof window.allerOnglet === 'function') window.allerOnglet('documents');
+      setTimeout(() => scrollVers('#sec-absence'), 150);
+    }
     else if (notif.type === 'signature_demandee' || notif.type === 'document_signe') {
       if (typeof window.allerOnglet === 'function') window.allerOnglet('documents');
       setTimeout(() => scrollVers('#sec-signer'), 150);
@@ -1029,4 +1035,110 @@ $('#sig-signer').addEventListener('click', async () => {
   document.addEventListener('visibilitychange', auRetour);
   document.addEventListener('resume', auRetour);          // événement Capacitor
   window.addEventListener('focus', auRetour);
+})();
+
+
+/* ==================== ABSENCE — TAXE DE SÉJOUR ====================
+   Attestation sur l'honneur d'absence du foyer, signée au doigt et envoyée
+   au camping, qui la valide dans Locamp gestion. Visible seulement si le
+   camping applique la taxe de séjour. */
+(function () {
+  const sec = $('#sec-absence');
+  if (!sec) return;
+  const ST = { envoyee: 'En attente du camping', acceptee: 'Acceptée', refusee: 'Refusée' };
+  let trace = false;
+
+  function nuitsEntre(a, b) {
+    if (!a || !b) return 0;
+    return Math.round((new Date(b + 'T12:00') - new Date(a + 'T12:00')) / 86400000);
+  }
+
+  async function charger() {
+    if (!window._taxeSejour) { sec.classList.add('hidden'); return; }
+    let r;
+    try { r = await api('/api/portail/absences'); } catch { return; }
+    if (r.indisponible) { sec.classList.add('hidden'); return; }
+    sec.classList.remove('hidden');
+    const l = r.absences || [];
+    $('#abs-liste').innerHTML = l.map((a) => `
+      <div class="fac">
+        <div>
+          <div class="l1">Du ${dfr(a.date_depart)} au ${dfr(a.date_retour)}</div>
+          <div class="l2">${a.nuits} nuit${a.nuits > 1 ? 's' : ''}${a.motif ? ' · ' + esc(a.motif) : ''} · signée le ${dfr(String(a.signe_le).slice(0, 10))}</div>
+          ${a.statut === 'refusee' && a.reponse ? `<div class="l2" style="color:var(--rouge)">${esc(a.reponse)}</div>` : ''}
+        </div>
+        <div class="actions"><span class="badge ${a.statut}">${ST[a.statut] || a.statut}</span></div>
+      </div>`).join('');
+  }
+
+  function majBouton() {
+    const d = $('#abs-depart').value, r = $('#abs-retour').value;
+    const n = nuitsEntre(d, r);
+    $('#abs-nuits').textContent = d && r ? (n > 0 ? `Soit ${n} nuit${n > 1 ? 's' : ''} d'absence (la nuit du retour, vous dormez au camping).` : 'La date de retour doit être après la date de départ.') : '';
+    $('#abs-envoyer').disabled = !(n > 0 && trace && $('#abs-honneur').checked);
+  }
+
+  function initPad() {
+    const c = $('#abs-pad');
+    const ctx = c.getContext('2d');
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const r = c.getBoundingClientRect();
+    c.width = r.width * dpr; c.height = r.height * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.lineWidth = 2.4; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#17201C';
+    if (c.dataset.pret) return;
+    c.dataset.pret = '1';
+    let enCours = false;
+    const pos = (e) => { const b = c.getBoundingClientRect(); return { x: e.clientX - b.left, y: e.clientY - b.top }; };
+    c.addEventListener('pointerdown', (e) => {
+      e.preventDefault(); c.setPointerCapture(e.pointerId); enCours = true;
+      const p = pos(e); ctx.beginPath(); ctx.moveTo(p.x, p.y);
+      if (!trace) { trace = true; $('#abs-hint').style.display = 'none'; majBouton(); }
+    });
+    c.addEventListener('pointermove', (e) => { if (!enCours) return; e.preventDefault(); const p = pos(e); ctx.lineTo(p.x, p.y); ctx.stroke(); });
+    c.addEventListener('pointerup', () => { enCours = false; });
+    c.addEventListener('pointercancel', () => { enCours = false; });
+  }
+  function effacer() {
+    const c = $('#abs-pad');
+    c.getContext('2d').clearRect(0, 0, c.width, c.height);
+    trace = false; $('#abs-hint').style.display = 'flex'; majBouton();
+  }
+  function fermer() {
+    $('#abs-form').classList.add('hidden'); $('#abs-ouvrir').classList.remove('hidden');
+    ['#abs-depart', '#abs-retour', '#abs-motif'].forEach((s) => { $(s).value = ''; });
+    $('#abs-honneur').checked = false; $('#abs-err').classList.add('hidden');
+    effacer();
+  }
+
+  $('#abs-ouvrir').addEventListener('click', () => {
+    $('#abs-form').classList.remove('hidden'); $('#abs-ouvrir').classList.add('hidden');
+    requestAnimationFrame(() => { initPad(); effacer(); });
+  });
+  $('#abs-annuler').addEventListener('click', fermer);
+  $('#abs-effacer').addEventListener('click', effacer);
+  ['#abs-depart', '#abs-retour'].forEach((s) => $(s).addEventListener('input', majBouton));
+  $('#abs-depart').addEventListener('change', () => { if ($('#abs-depart').value) $('#abs-retour').min = $('#abs-depart').value; majBouton(); });
+  $('#abs-honneur').addEventListener('change', majBouton);
+
+  $('#abs-envoyer').addEventListener('click', async () => {
+    const btn = $('#abs-envoyer');
+    btn.disabled = true; btn.textContent = 'Envoi…';
+    $('#abs-err').classList.add('hidden');
+    try {
+      await api('/api/portail/absences', { method: 'POST', body: {
+        date_depart: $('#abs-depart').value, date_retour: $('#abs-retour').value,
+        motif: $('#abs-motif').value.trim(), signature_png: $('#abs-pad').toDataURL('image/png'), consentement: true,
+      } });
+      toast('Déclaration envoyée au camping');
+      fermer();
+      charger();
+    } catch (e) {
+      $('#abs-err').textContent = e.message; $('#abs-err').classList.remove('hidden');
+      majBouton();
+    } finally { btn.textContent = 'Envoyer au camping'; }
+  });
+
+  // Appelée par chargerEspace() dès que l'on sait si le camping applique la taxe.
+  window.absCharger = charger;
 })();

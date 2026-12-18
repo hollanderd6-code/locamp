@@ -15,7 +15,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/marque.css?v=1793070000">
-<link rel="stylesheet" href="/portail/portail.css?v=1793200000">
+<link rel="stylesheet" href="/portail/portail.css?v=1797301800">
 <link rel="stylesheet" href="/portail/natif-portail.css?v=1793110000">
 </head>
 <body>
@@ -193,6 +193,37 @@
       <div id="liste-signer"></div>
     </section>
 
+    <!-- Absence (taxe de séjour) : attestation sur l'honneur signée -->
+    <section class="card hidden" id="sec-absence">
+      <div class="card-head"><div class="eyebrow">Taxe de séjour</div><h2>Déclarer une absence</h2></div>
+      <p class="note">La taxe de séjour est due pour chaque nuit passée au camping. Si votre foyer s'est absenté
+        (vacances, hospitalisation…), déclarez-le ici : après validation par le camping, ces nuits ne vous seront pas comptées.</p>
+      <div id="abs-liste" style="margin-top:12px"></div>
+      <button class="btn btn-ghost btn-block" id="abs-ouvrir" type="button" style="margin-top:12px">Nouvelle déclaration d'absence</button>
+      <div id="abs-form" class="hidden" style="margin-top:16px">
+        <div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px">
+          <label style="min-width:0">Date de départ<input type="date" id="abs-depart" style="min-width:0;padding:13px 10px"></label>
+          <label style="min-width:0">Date de retour<input type="date" id="abs-retour" style="min-width:0;padding:13px 10px"></label>
+        </div>
+        <p class="note" id="abs-nuits" style="margin:8px 0 0"></p>
+        <label style="margin-top:14px">Motif (facultatif)<input type="text" id="abs-motif" maxlength="300" placeholder="Vacances, hospitalisation, travail…"></label>
+        <label style="margin-top:14px;margin-bottom:6px">Votre signature *</label>
+        <div style="border:2px dashed var(--hairline);border-radius:12px;background:#fff;position:relative;touch-action:none">
+          <canvas id="abs-pad" style="width:100%;height:170px;display:block;border-radius:10px;touch-action:none"></canvas>
+          <div id="abs-hint" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#BFC7C2;font-size:14px;pointer-events:none">Signez ici avec le doigt</div>
+        </div>
+        <button class="btn btn-ghost btn-sm" id="abs-effacer" type="button" style="margin-top:9px">Effacer la signature</button>
+        <label style="display:flex;flex-direction:row;gap:11px;align-items:flex-start;background:#FDFBF7;border:1px solid var(--hairline);
+          border-radius:11px;padding:13px;margin-top:14px;text-transform:none;letter-spacing:0;font-weight:400;color:var(--encre)">
+          <input type="checkbox" id="abs-honneur" style="width:20px;height:20px;accent-color:var(--sapin);margin-top:1px;flex-shrink:0">
+          <span style="font-size:14px;line-height:1.5">J'atteste sur l'honneur que mon foyer et moi-même étions absents du camping à ces dates, et je sais qu'une fausse déclaration est punie par la loi.</span>
+        </label>
+        <p id="abs-err" class="note hidden" style="color:var(--rouge)"></p>
+        <button class="btn btn-primary btn-block" id="abs-envoyer" type="button" disabled style="margin-top:14px">Envoyer au camping</button>
+        <button class="btn btn-ghost btn-block" id="abs-annuler" type="button" style="margin-top:8px">Annuler</button>
+      </div>
+    </section>
+
     <!-- Écran de signature -->
     <section class="card hidden" id="sec-signature">
       <div class="card-head">
@@ -308,7 +339,7 @@
 
 <div id="toast" class="toast hidden"></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
-<script src="/portail/portail.js?v=1797300900"></script>
+<script src="/portail/portail.js?v=1797301800"></script>
 <!-- Pont avec l'app iOS native : inerte dans un navigateur. -->
 <script src="/portail/natif-portail.js?v=1797300400"></script>
 

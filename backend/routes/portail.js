@@ -185,6 +185,7 @@ router.get('/moi', async (req, res) => {
       camping: { nom: camping?.nom || camping?.raison_sociale || 'Votre camping' },
       paiement_en_ligne: !!process.env.STRIPE_SECRET_KEY,
       delai_paiement: Number(camping?.parametres?.facturation?.delai_paiement ?? 30),
+      taxe_sejour: !!(camping?.parametres?.taxe_sejour?.actif),
     });
   } catch (e) { console.error('[portail:moi]', e.message); res.status(500).json({ error: 'Erreur serveur' }); }
 });
@@ -357,6 +358,80 @@ router.post('/messages', async (req, res) => {
 
     res.status(201).json({ message: data, reponse_auto: auto ? { id: auto.id, auteur: auto.auteur, corps: auto.corps, created_at: auto.created_at } : null });
   } catch (e) { console.error('[portail:message]', e.message); res.status(500).json({ error: 'Erreur serveur' }); }
+});
+
+/* ---------- Absences (taxe de séjour) ----------
+   Le résident déclare sur l'honneur une absence de tout son foyer et la signe.
+   Le camping la reçoit dans Facturation › Absences, l'accepte (les nuits
+   sont retirées de la taxe de séjour) ou la refuse. */
+const ABS_ERR_MIGRATION = /absences_declarees|42P01|PGRST205/;
+
+// GET /api/portail/absences
+router.get('/absences', async (req, res) => {
+  try {
+    const { data, error } = await supabase.from('absences_declarees')
+      .select('id,date_depart,date_retour,nuits,motif,statut,signe_le,traite_le,reponse')
+      .eq('camping_id', req.resident.camping_id).eq('resident_id', req.resident.id)
+      .order('date_depart', { ascending: false }).limit(50);
+    if (error) {
+      if (ABS_ERR_MIGRATION.test(`${error.code || ''} ${error.message || ''}`)) return res.json({ absences: [], indisponible: true });
+      throw error;
+    }
+    res.json({ absences: data || [] });
+  } catch (e) { console.error('[portail:absences]', e.message); res.status(500).json({ error: 'Erreur serveur' }); }
+});
+
+// POST /api/portail/absences { date_depart, date_retour, motif, signature_png, consentement }
+router.post('/absences', async (req, res) => {
+  try {
+    const { verifierDeclaration, totalNuits, empreinteDeclaration } = require('../lib/absences');
+    const b = req.body || {};
+    if (b.consentement !== true) return res.status(400).json({ error: 'Cochez l’attestation sur l’honneur.' });
+    const err = verifierDeclaration(b);
+    if (err) return res.status(400).json({ error: err });
+
+    const { data: r } = await supabase.from('residents').select('id,civilite,nom,prenom')
+      .eq('id', req.resident.id).eq('camping_id', req.resident.camping_id).maybeSingle();
+    if (!r) return res.status(404).json({ error: 'Introuvable' });
+
+    // Une absence qui en chevauche une autre déjà envoyée ou acceptée : on le dit.
+    const { data: autres } = await supabase.from('absences_declarees').select('date_depart,date_retour,statut')
+      .eq('camping_id', req.resident.camping_id).eq('resident_id', r.id).neq('statut', 'refusee');
+    if ((autres || []).some((a) => a.date_depart < b.date_retour && b.date_depart < a.date_retour)) {
+      return res.status(409).json({ error: 'Vous avez déjà déclaré une absence sur une partie de ces dates.' });
+    }
+
+    const ligne = {
+      camping_id: req.resident.camping_id, resident_id: r.id,
+      date_depart: b.date_depart, date_retour: b.date_retour, nuits: totalNuits(b.date_depart, b.date_retour),
+      motif: String(b.motif || '').trim().slice(0, 300) || null,
+      signature_png: b.signature_png, statut: 'envoyee',
+      signataire: [r.civilite, r.prenom, r.nom].filter(Boolean).join(' '),
+      signe_le: new Date().toISOString(),
+      ip: req.headers['x-forwarded-for']?.split(',')[0]?.trim() || req.ip || null,
+      user_agent: String(req.headers['user-agent'] || '').slice(0, 300) || null,
+    };
+    ligne.empreinte = empreinteDeclaration(ligne);
+    const { data, error } = await supabase.from('absences_declarees').insert(ligne)
+      .select('id,date_depart,date_retour,nuits,motif,statut,signe_le').single();
+    if (error) {
+      if (ABS_ERR_MIGRATION.test(`${error.code || ''} ${error.message || ''}`)) return res.status(503).json({ error: 'Ce service n’est pas encore ouvert par votre camping.' });
+      throw error;
+    }
+    await auditPortail(req, req.resident, 'portail_absence', { entite: 'absences_declarees', entite_id: data.id,
+      apres: { du: data.date_depart, au: data.date_retour, nuits: data.nuits } });
+
+    const dfr = (d) => d.split('-').reverse().join('/');
+    const { creerNotifsStaff } = require('../lib/notifications');
+    creerNotifsStaff(req.resident.camping_id, {
+      type: 'absence_declaree', perm: 'facturer',
+      titre: `Absence déclarée par ${[r.prenom, r.nom].filter(Boolean).join(' ') || 'un résident'}`,
+      corps: `Du ${dfr(data.date_depart)} au ${dfr(data.date_retour)} (${data.nuits} nuit${data.nuits > 1 ? 's' : ''}) — à valider pour la taxe de séjour.`,
+      entite: 'absence', entite_id: data.id, lien: '#/absences', donnees: { resident_id: r.id },
+    }).catch((e) => console.error('[portail:absence notif]', e.message));
+
+    res.status(201).json({ absence: data });
+  } catch (e) { console.error('[portail:absence]', e.message); res.status(500).json({ error: 'Erreur serveur' }); }
 });
 
 // GET /api/portail/mes-donnees  -> droit d'accès et portabilité (art. 15 & 20 du RGPD)

@@ -1016,8 +1016,75 @@ function buildRecapPdf({ camping = {}, resident = {}, document = {}, preuve = nu
   });
 }
 
+// Attestation sur l'honneur d'absence (taxe de séjour), signée dans l'espace locataire.
+function buildAbsencePdf({ camping = {}, resident = {}, emplacement = null, absence = {} }) {
+  return new Promise((resolve, reject) => {
+    try {
+      const doc = new PDFDocument({ size: 'A4', margin: 56 });
+      const chunks = [];
+      doc.on('data', (c) => chunks.push(c));
+      doc.on('end', () => resolve(Buffer.concat(chunks)));
+      doc.on('error', reject);
+      const W = doc.page.width - 112;
+
+      doc.fillColor(INK).font('Helvetica-Bold').fontSize(13).text(camping.raison_sociale || camping.nom || 'Camping');
+      doc.font('Helvetica').fontSize(8.5).fillColor(GRIS);
+      if (camping.adresse) doc.text(camping.adresse);
+      if (camping.siret) doc.text(`SIRET ${fmtSiret(camping.siret)}`);
+
+      doc.moveDown(2.2);
+      doc.fillColor(SAPIN).font('Helvetica-Bold').fontSize(17).text('Attestation sur l’honneur d’absence', { align: 'center' });
+      doc.fillColor(GRIS).font('Helvetica').fontSize(9.5).text('Taxe de séjour', { align: 'center' });
+      doc.moveDown(2);
+
+      const nom = absence.signataire || [resident.civilite, resident.prenom, resident.nom].filter(Boolean).join(' ');
+      const empl = emplacement && emplacement.numero ? `, résidant à l’emplacement ${emplacement.numero}` : '';
+      const n = Number(absence.nuits || 0);
+      doc.fillColor(INK).font('Helvetica').fontSize(11.5).text(
+        `Je soussigné(e) ${nom}${empl} du camping ${camping.nom || camping.raison_sociale || ''}, atteste sur l’honneur que mon foyer et moi-même étions absents du camping`,
+        { width: W, lineGap: 4 });
+      doc.moveDown(0.8);
+      doc.font('Helvetica-Bold').fontSize(12.5).text(
+        `du ${fmtDate(absence.date_depart)} au ${fmtDate(absence.date_retour)}, soit ${n} nuit${n > 1 ? 's' : ''}.`,
+        { width: W, align: 'center' });
+      doc.moveDown(0.8);
+      if (absence.motif) doc.font('Helvetica').fontSize(11).fillColor(INK).text(`Motif : ${absence.motif}`, { width: W });
+      doc.moveDown(0.6);
+      doc.font('Helvetica').fontSize(10.5).fillColor(INK).text(
+        'Je demande que ces nuits ne soient pas comptées dans la taxe de séjour. Je certifie l’exactitude de ces informations '
+        + 'et suis informé(e) qu’une fausse déclaration m’expose aux sanctions prévues par la loi (article 441-7 du Code pénal).',
+        { width: W, lineGap: 3 });
+
+      doc.moveDown(2);
+      doc.font('Helvetica').fontSize(10).fillColor(GRIS).text(`Fait le ${fmtDate(String(absence.signe_le || '').slice(0, 10))}, signé électroniquement.`);
+      doc.moveDown(0.6);
+      const y = doc.y;
+      try {
+        const b64 = String(absence.signature_png || '').split(',')[1];
+        if (b64) doc.image(Buffer.from(b64, 'base64'), 56, y, { fit: [220, 90] });
+      } catch { /* signature illisible : la preuve reste en base */ }
+      doc.rect(56, y, 220, 90).lineWidth(0.6).strokeColor(HAIR).stroke();
+      doc.y = y + 104;
+
+      // Statut côté camping
+      const st = { envoyee: 'Reçue, en attente de validation', acceptee: 'Acceptée par le camping', refusee: 'Refusée par le camping' }[absence.statut] || '';
+      if (st) {
+        doc.font('Helvetica-Bold').fontSize(10).fillColor(absence.statut === 'refusee' ? '#A03A2C' : SAPIN)
+          .text(`${st}${absence.traite_le ? ' le ' + fmtDate(String(absence.traite_le).slice(0, 10)) : ''}`);
+        if (absence.reponse) doc.font('Helvetica').fontSize(9.5).fillColor(INK).text(absence.reponse, { width: W });
+      }
+
+      doc.font('Helvetica').fontSize(7.5).fillColor(GRIS);
+      doc.text(`Preuve de signature : session authentifiée de l’espace locataire · ${new Date(absence.signe_le).toLocaleString('fr-FR', { timeZone: 'Europe/Paris' })}`
+        + `${absence.ip ? ' · IP ' + absence.ip : ''}${absence.empreinte ? ' · empreinte SHA-256 ' + absence.empreinte : ''}`,
+      56, doc.page.height - 90, { width: W, lineGap: 2 });
+      doc.end();
+    } catch (err) { reject(err); }
+  });
+}
+
 module.exports = {
-  fmtSiret, refProforma, piedLegal, buildContratPdf, buildFacturePdf, buildRelevePdf, buildRemisePdf, buildRecapPdf, mergeClauses, blocsContrat, fmtDate, fmtEur, canEmbedImage };
+  buildAbsencePdf, fmtSiret, refProforma, piedLegal, buildContratPdf, buildFacturePdf, buildRelevePdf, buildRemisePdf, buildRecapPdf, mergeClauses, blocsContrat, fmtDate, fmtEur, canEmbedImage };
 
 // Vérifie qu'une image est décodable par le moteur PDF (PNG/JPEG standard, non-CMYK).
 function canEmbedImage(buffer) {

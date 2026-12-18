@@ -193,6 +193,7 @@ body[data-onglet="factures"] #sec-factures:not(.hidden),
 body[data-onglet="messages"] #sec-messages:not(.hidden),
 body[data-onglet="documents"] #sec-docs:not(.hidden),
 body[data-onglet="documents"] #sec-signer:not(.hidden),
+body[data-onglet="documents"] #sec-absence:not(.hidden),
 body[data-onglet="documents"] #sec-rgpd:not(.hidden){display:block}
 
 /* Dans l'onglet Documents, ce qui attend une signature passe devant le
@@ -733,3 +734,9 @@ body.en-signature .msg-form{display:none}
   .liens{flex-direction:column;gap:10px}
   .liens > span{display:none}
 }
+
+/* Absences (taxe de séjour) */
+body[data-onglet="documents"] #sec-absence{order:0}
+.badge.envoyee{background:var(--laiton-pale);color:#96702F}
+.badge.acceptee{background:var(--sapin-pale);color:var(--sapin)}
+.badge.refusee{background:var(--rouge-pale);color:var(--rouge)}
