@@ -3,9 +3,10 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { makeSupabaseMock } = require('./helpers-mock');
 
-function handler(store) {
+function handler(store, version = 1) {
   const supPath = require.resolve('../lib/supabase');
-  require.cache[supPath] = { id: supPath, filename: supPath, loaded: true, exports: { supabase: makeSupabaseMock(store) } };
+  require.cache[supPath] = { id: supPath, filename: supPath, loaded: true, exports: { supabase: makeSupabaseMock(store, { version }) } };
+  delete require.cache[require.resolve('../lib/fiscal')];
   const p = require.resolve('../routes/compta');
   delete require.cache[p];
   const router = require('../routes/compta');
@@ -13,9 +14,9 @@ function handler(store) {
   const stack = layer.route.stack;
   return stack[stack.length - 1].handle;
 }
-async function appel(store, query) {
+async function appel(store, query, version) {
   let out;
-  await handler(store)({ activeCampingId: 'c1', query }, { json: (d) => { out = d; }, status() { return this; } });
+  await handler(store, version)({ activeCampingId: 'c1', query }, { json: (d) => { out = d; }, status() { return this; } });
   return out;
 }
 
@@ -68,4 +69,18 @@ test('TVA ENCAISSEMENTS — la bouteille de gaz payée seule l’est à 20 %, le
   const dec = await appel(s, { debut: '2026-12-01', fin: '2026-12-31' });
   assert.deepEqual(Object.keys(dec.par_taux), ['10'], 'le reste de la facture, c’est le loyer');
   assert.equal(dec.par_taux[10].tva, 40);
+});
+
+test('TVA ENCAISSEMENTS — un mois déclaré ne bouge plus : l’annulation compte en négatif le mois où elle est faite', async () => {
+  const f = { id: 'f1', camping_id: 'c1', numero: 'F-1', total_ttc: 110, lignes: [{ montant_ht: 100, taux_tva: 10 }] };
+  const annule = { id: 'g1', camping_id: 'c1', resident_id: 'r1', mode: 'cheque', montant: 110, date_reglement: '2026-11-20',
+    affectations: [{ facture_id: 'f1', montant: 110 }], annule_at: '2026-12-03T10:00:00Z', annule_le: '2026-12-03' };
+  const s = () => ({ residents: [{ id: 'r1', camping_id: 'c1', nom: 'X' }], factures: [f],
+    reglements_registre: [annule], reglements: [] });
+  const nov = await appel(s(), { debut: '2026-11-01', fin: '2026-11-30' }, 16);
+  assert.equal(nov.total_tva_exigible, 10, 'novembre garde la TVA déclarée');
+  const dec = await appel(s(), { debut: '2026-12-01', fin: '2026-12-31' }, 16);
+  assert.equal(dec.total_tva_exigible, -10, 'décembre la reprend');
+  assert.equal(dec.encaisse, -110);
+  assert.ok(dec.detail[0].annulation);
 });

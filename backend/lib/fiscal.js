@@ -163,6 +163,8 @@ async function reglementsComptables(campingId, debut, fin) {
     date_reglement: r.annule_le,
     reference: `Annulation ${r.reference || r.id.slice(0, 8)}`,
     affectations: [],
+    // Imputation du paiement annulé : sert à contrepasser sa TVA au bon taux.
+    affectations_origine: Array.isArray(r.affectations) ? r.affectations : [],
     annulation: true,
   }));
   return [...(orig.data || []), ...inverses]
