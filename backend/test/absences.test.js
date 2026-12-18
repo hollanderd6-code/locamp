@@ -27,7 +27,7 @@ test('ABSENCE — accepter retire les nuits de ce qui est compté, sans descendr
   assert.deepEqual(ajustements, { '2026-12': 4, '2027-01': 2 }, 'on ne retire que ce qui était compté');
 });
 
-test('ABSENCE — routes gestion : accepter puis rouvrir remet les nuits', async () => {
+test('ABSENCE — routes gestion : accepter ne touche pas aux nuits, rappel jusqu’à « fait »', async () => {
   const { makeSupabaseMock } = require('./helpers-mock');
   const store = {
     residents: [{ id: 'r1', camping_id: 'c1', nom: 'MARQUES', foyer: { adultes: 2, nuits: { '2026-12': 20 } } }],
@@ -49,13 +49,45 @@ test('ABSENCE — routes gestion : accepter puis rouvrir remet les nuits', async
   const url = `http://localhost:${srv.address().port}/a`;
   try {
     const r = await (await fetch(url + '/a1/accepter', { method: 'POST' })).json();
-    assert.deepEqual(store.residents[0].foyer.nuits, { '2026-12': 16, '2027-01': 28 });
+    assert.deepEqual(store.residents[0].foyer.nuits, { '2026-12': 20 }, 'les nuits ne bougent pas : le gestionnaire les retire lui-même');
+    assert.deepEqual(r.mois, { '2026-12': 4, '2027-01': 3 });
     assert.equal(r.factures.length, 1, 'le brouillon de décembre est signalé');
     assert.equal(store.absences_declarees[0].statut, 'acceptee');
+    let liste = (await (await fetch(url + '?resident_id=r1')).json()).absences;
+    assert.equal(liste[0].a_reporter, true, 'rappel affiché');
+    await fetch(url + '/a1/fait', { method: 'POST' });
+    liste = (await (await fetch(url + '?resident_id=r1')).json()).absences;
+    assert.equal(liste[0].a_reporter, false, 'rappel retiré après « nuits retirées »');
     await fetch(url + '/a1/rouvrir', { method: 'POST' });
-    assert.deepEqual(store.residents[0].foyer.nuits, { '2026-12': 20 }, 'janvier revient à « tout le mois »');
+    assert.deepEqual(store.residents[0].foyer.nuits, { '2026-12': 20 });
     assert.equal(store.absences_declarees[0].statut, 'envoyee');
     const ref = await fetch(url + '/a1/refuser', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
     assert.equal(ref.status, 400, 'un refus doit être motivé');
+  } finally { srv.close(); }
+});
+
+test('ABSENCE — Nuits du mois signale l’absence acceptée tant qu’elle n’est pas reportée', async () => {
+  const { makeSupabaseMock } = require('./helpers-mock');
+  const store = {
+    residents: [{ id: 'r1', camping_id: 'c1', nom: 'A', actif: true, emplacement_id: 'e1', foyer: { adultes: 1 } },
+      { id: 'r2', camping_id: 'c1', nom: 'B', actif: true, emplacement_id: 'e2', foyer: { adultes: 1 } }],
+    emplacements: [{ id: 'e1', camping_id: 'c1', numero: '1' }, { id: 'e2', camping_id: 'c1', numero: '2' }],
+    absences_declarees: [
+      { id: 'a1', camping_id: 'c1', resident_id: 'r1', date_depart: '2026-12-28', date_retour: '2027-01-04', statut: 'acceptee', ajustements: {} },
+      { id: 'a2', camping_id: 'c1', resident_id: 'r2', date_depart: '2026-12-01', date_retour: '2026-12-05', statut: 'acceptee', ajustements: { fait_le: 'x' } },
+    ],
+  };
+  for (const k of ['../lib/supabase', '../routes/factures', '../middleware/auth']) delete require.cache[require.resolve(k)];
+  require.cache[require.resolve('../lib/supabase')] = { exports: { supabase: makeSupabaseMock(store) } };
+  const vrai = require('../middleware/auth');
+  require.cache[require.resolve('../middleware/auth')] = { exports: { ...vrai,
+    auth: (q, s, n) => { q.user = { uid: 'u1' }; n(); },
+    campingScope: (q, s, n) => { q.activeCampingId = 'c1'; q.activeRole = 'admin'; q.activePermissions = {}; n(); } } };
+  const app = require('express')(); app.use(require('express').json()); app.use('/f', require('../routes/factures'));
+  const srv = await new Promise((ok) => { const s = app.listen(0, () => ok(s)); });
+  try {
+    const r = await (await fetch(`http://localhost:${srv.address().port}/f/nuits?periode=2026-12`)).json();
+    const par = Object.fromEntries(r.residents.map((x) => [x.id, x.absence]));
+    assert.deepEqual(par, { r1: 4, r2: 0 });
   } finally { srv.close(); }
 });
