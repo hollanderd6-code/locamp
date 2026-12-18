@@ -894,7 +894,7 @@ async function vueDashboard() {
         <h1>${prenom ? 'Bonjour ' + esc(prenom) : 'Accueil'}</h1>
       </div>
       <div class="toolbar">
-        <button class="btn btn-ghost" data-act="messageGroupe">Message à tous</button>
+        <button class="btn btn-ghost" data-act="messageGroupe">Faire une annonce</button>
         <button class="btn btn-ghost" data-act="messageRapide">Message à un résident</button>
         <button class="btn btn-primary" data-act="allerEncaisser">Encaisser un paiement</button>
       </div>
@@ -1003,41 +1003,93 @@ window.relancerImpayes = async () => {
 };
 
 /* --- messages rapides & groupés --- */
+/* Annonce à tout le camping ou à des secteurs : coupure d'eau, travaux,
+   fermeture de l'accueil… Elle arrive dans la messagerie de chacun (cloche +
+   notification sur le téléphone, e-mail si coché) et reste en bandeau sur
+   l'accueil de l'espace locataire jusqu'à sa date de fin. */
+const ANNONCE_MODELES = {
+  eau: { titre: 'Coupure d\u2019eau', corps: 'L\u2019eau sera coupée pour des travaux sur le réseau. Pensez à faire des réserves. Merci de votre compréhension.' },
+  electricite: { titre: 'Coupure d\u2019électricité', corps: 'L\u2019électricité sera coupée pour une intervention sur le réseau. Merci de votre compréhension.' },
+  travaux: { titre: 'Travaux dans le camping', corps: 'Des travaux auront lieu dans le camping. La circulation pourra être perturbée. Merci de votre compréhension.' },
+  accueil: { titre: 'Fermeture de l\u2019accueil', corps: 'L\u2019accueil sera fermé. En cas d\u2019urgence, vous pouvez nous écrire depuis votre espace locataire.' },
+  info: { titre: '', corps: '' },
+};
 window.messageGroupe = async () => {
-  /* Combien de personnes exactement. « Tous » est une formule ; « 124 residents »
-     est une decision — et c'est la meme phrase qui s'affiche sur un camping de
-     deux et sur un camping de cent vingt-quatre. */
-  let nbDestinataires = null;
-  try {
-    const { residents } = await api('/api/residents');
-    nbDestinataires = (residents || []).filter((r) => r.actif !== false).length;
-  } catch (e) { /* le compte manque, la diffusion reste possible */ }
-
-  const combien = nbDestinataires == null
-    ? 'chaque résident actif'
-    : `${nbDestinataires} résident${nbDestinataires > 1 ? 's' : ''} actif${nbDestinataires > 1 ? 's' : ''}`;
+  let sec = { total: null, secteurs: [] };
+  try { sec = await api('/api/messages/groupe/secteurs'); } catch (e) { /* le compte manque, l'envoi reste possible */ }
+  let hist = { annonces: [] };
+  try { hist = await api('/api/messages/annonces'); } catch (e) { /* pas d'historique */ }
+  const enCours = (hist.annonces || []).filter((a) => a.active);
+  const auj = new Date().toLocaleDateString('sv-SE');
 
   openDrawer(`
-    <h2>Message à tous les résidents</h2>
-    <p class="muted" style="margin-top:4px">Envoyé sur le portail de <strong>${combien}</strong>, avec notification e-mail. Un message diffusé ne peut pas être rappelé.</p>
+    <h2>Faire une annonce</h2>
+    <p class="muted" style="margin-top:4px">Reçue dans la messagerie de chaque résident visé, avec notification sur son téléphone, et affichée en haut de son espace locataire jusqu\u2019à la date de fin.</p>
     <form id="f-groupe" style="margin-top:14px">
-      <textarea name="corps" required rows="5" placeholder="Ex. : Coupure d'eau prévue mardi de 9h à 12h…" style="width:100%;resize:vertical"></textarea>
-      <button class="btn btn-primary btn-block" style="margin-top:12px">${nbDestinataires == null ? 'Envoyer à tous' : `Envoyer à ${nbDestinataires} résident${nbDestinataires > 1 ? 's' : ''}`}</button>
-    </form>`);
-  $('#f-groupe').addEventListener('submit', async (e) => {
+      <div class="enc-modes" id="ann-modeles" style="flex-wrap:wrap">
+        ${[['eau', 'Coupure d\u2019eau'], ['electricite', 'Coupure d\u2019électricité'], ['travaux', 'Travaux'], ['accueil', 'Fermeture accueil'], ['info', 'Autre']]
+          .map(([k, l]) => `<button type="button" class="enc-mode" data-modele="${k}">${l}</button>`).join('')}
+      </div>
+      <label style="display:block;margin-top:12px">Titre<input name="titre" required maxlength="120" style="width:100%" placeholder="Ex. : Coupure d\u2019eau"></label>
+      <label style="display:block;margin-top:10px">Message<textarea name="corps" required rows="4" style="width:100%;resize:vertical" placeholder="Ex. : L\u2019eau sera coupée de 9 h à 12 h…"></textarea></label>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px">
+        <label>Du<input type="date" name="debut" min="${auj}"></label>
+        <label>Au<input type="date" name="fin" min="${auj}"></label>
+      </div>
+      <p class="muted" style="font-size:12.5px;margin:4px 0 0">Dates facultatives. Sans date de fin, le bandeau reste 14 jours.</p>
+      <div class="enc-lab" style="margin-top:14px">Destinataires</div>
+      <label class="enc-ligne" style="margin-top:6px"><input type="radio" name="cible" value="tout" checked><span>Tout le camping</span><span class="muted">${sec.total ?? ''}</span></label>
+      ${sec.secteurs.length ? `<label class="enc-ligne" style="margin-top:6px"><input type="radio" name="cible" value="secteurs"><span>Certains secteurs</span><span></span></label>
+      <div id="ann-secteurs" style="display:none;padding-left:26px">
+        ${sec.secteurs.map((s) => `<label class="enc-ligne" style="margin-top:6px"><input type="checkbox" name="secteur" value="${esc(s.secteur)}" data-n="${s.residents}"><span>${esc(s.secteur)}</span><span class="muted">${s.residents} résident${s.residents > 1 ? 's' : ''}</span></label>`).join('')}
+      </div>` : ''}
+      <label class="enc-ligne" style="margin-top:14px"><input type="checkbox" name="email" checked><span>Envoyer aussi par e-mail</span><span></span></label>
+      <button class="btn btn-primary btn-block" id="ann-envoyer" style="margin-top:14px">Envoyer</button>
+    </form>
+    ${enCours.length ? `<div class="enc-lab" style="margin-top:22px">Annonces affichées en ce moment</div>
+      ${enCours.map((a) => `<div class="enc-ligne" style="margin-top:6px;align-items:flex-start">
+        <span style="flex:1"><strong>${esc(a.titre)}</strong><br><span class="muted" style="font-size:12.5px">${a.fin ? 'jusqu\u2019au ' + dfr(a.fin) : 'envoyée le ' + dfr(String(a.created_at).slice(0, 10))} · ${a.nb_destinataires} résident${a.nb_destinataires > 1 ? 's' : ''}${(a.secteurs || []).length ? ' · ' + esc(a.secteurs.join(', ')) : ''}</span></span>
+        <button type="button" class="btn btn-ghost btn-sm" data-act="retirerAnnonce" data-a1="${a.id}">Retirer</button></div>`).join('')}` : ''}`);
+
+  const f = $('#f-groupe');
+  const nb = () => {
+    if (f.cible.value !== 'secteurs') return sec.total;
+    return [...f.querySelectorAll('input[name=secteur]:checked')].reduce((s, x) => s + Number(x.dataset.n), 0);
+  };
+  const maj = () => {
+    const n = nb();
+    const zone = $('#ann-secteurs'); if (zone) zone.style.display = f.cible.value === 'secteurs' ? 'block' : 'none';
+    $('#ann-envoyer').textContent = n == null ? 'Envoyer' : `Envoyer à ${n} résident${n > 1 ? 's' : ''}`;
+    $('#ann-envoyer').disabled = n === 0;
+  };
+  f.addEventListener('change', maj);
+  $('#ann-modeles').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-modele]'); if (!b) return;
+    $('#ann-modeles').querySelectorAll('.enc-mode').forEach((x) => x.classList.toggle('on', x === b));
+    const m = ANNONCE_MODELES[b.dataset.modele];
+    f.titre.value = m.titre; f.corps.value = m.corps;
+    (m.titre ? f.corps : f.titre).focus();
+  });
+  maj();
+  f.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const corps = e.target.corps.value.trim();
-    if (!corps) return;
-    if (!await askConfirm(
-      nbDestinataires == null
-        ? 'Envoyer ce message à tous les résidents actifs ?\n\nIl ne pourra pas être rappelé.'
-        : `Envoyer ce message à ${nbDestinataires} résident${nbDestinataires > 1 ? 's' : ''} ?\n\nChacun le recevra sur son portail et par e-mail. Il ne pourra pas être rappelé.`,
-      { titre: 'Diffusion à tout le camping', ok: 'Envoyer' })) return;
+    const secteurs = f.cible.value === 'secteurs' ? [...f.querySelectorAll('input[name=secteur]:checked')].map((x) => x.value) : [];
+    const n = nb();
+    const qui = secteurs.length ? `${n} résident${n > 1 ? 's' : ''} (${secteurs.join(', ')})` : (n == null ? 'tous les résidents actifs' : `${n} résident${n > 1 ? 's' : ''}`);
+    if (!await askConfirm(`Envoyer « ${f.titre.value.trim()} » à ${qui} ?\n\nIl ne pourra pas être rappelé des messageries${f.email.checked ? ' ni des boîtes e-mail' : ''}.`,
+      { titre: 'Envoyer l\u2019annonce', ok: 'Envoyer' })) return;
     try {
-      const r = await api('/api/messages/groupe', { method: 'POST', body: { corps } });
-      closeDrawer(); toast(`Message envoyé à ${r.destinataires} résident(s)`);
+      const r = await api('/api/messages/groupe', { method: 'POST', body: {
+        titre: f.titre.value, corps: f.corps.value, debut: f.debut.value || null, fin: f.fin.value || null,
+        categorie: $('#ann-modeles .on')?.dataset.modele || 'info', secteurs, email: f.email.checked,
+      } });
+      closeDrawer(); toast(`Annonce envoyée à ${r.destinataires} résident${r.destinataires > 1 ? 's' : ''}`);
     } catch (err) { toast(err.message, true); }
   });
+};
+window.retirerAnnonce = async (id) => {
+  if (!await askConfirm('Retirer cette annonce de l\u2019accueil des espaces locataires ?\n\nLe message reste dans leur messagerie.', { titre: 'Retirer l\u2019annonce', ok: 'Retirer' })) return;
+  try { await api(`/api/messages/annonces/${id}/retirer`, { method: 'POST' }); toast('Annonce retirée'); messageGroupe(); } catch (e) { toast(e.message, true); }
 };
 
 window.messageRapide = async (presetResidentId) => {
@@ -4325,7 +4377,7 @@ async function vueMessagerie() {
         ${/* Le vert plein va a l'action courante. Ecrire a un resident se fait
              tous les jours ; diffuser a tout le camping quelques fois par an,
              et ne se rattrape pas. */ ''}
-        <button class="btn btn-ghost" data-act="messageGroupe">Message à tous</button>
+        <button class="btn btn-ghost" data-act="messageGroupe">Faire une annonce</button>
         <button class="btn btn-primary" data-act="messageRapide">Message à un résident</button>
       </div></div>
 

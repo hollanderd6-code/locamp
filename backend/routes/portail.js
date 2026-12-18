@@ -360,6 +360,27 @@ router.post('/messages', async (req, res) => {
   } catch (e) { console.error('[portail:message]', e.message); res.status(500).json({ error: 'Erreur serveur' }); }
 });
 
+// GET /api/portail/annonces -> annonces en cours pour ce résident (bandeau d'accueil)
+router.get('/annonces', async (req, res) => {
+  try {
+    const ANN = require('../lib/annonces');
+    const { data, error } = await supabase.from('annonces').select('id,categorie,titre,corps,secteurs,debut,fin,retiree_le,created_at')
+      .eq('camping_id', req.resident.camping_id).is('retiree_le', null).order('created_at', { ascending: false }).limit(30);
+    if (error) return res.json({ annonces: [] });   // table pas encore créée
+    const { data: r } = await supabase.from('residents').select('emplacement_id').eq('id', req.resident.id).maybeSingle();
+    let secteur = null;
+    if (r && r.emplacement_id) {
+      const { data: e } = await supabase.from('emplacements').select('secteur').eq('id', r.emplacement_id).maybeSingle();
+      secteur = (e && e.secteur) || null;
+    }
+    const auj = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Paris' });
+    const annonces = (data || []).filter((a) => ANN.active(a, auj)
+      && (!(a.secteurs || []).length || (secteur && a.secteurs.includes(secteur))))
+      .map(({ id, categorie, titre, corps, debut, fin, created_at }) => ({ id, categorie, titre, corps, debut, fin, created_at }));
+    res.json({ annonces });
+  } catch (e) { console.error('[portail:annonces]', e.message); res.json({ annonces: [] }); }
+});
+
 /* ---------- Absences (taxe de séjour) ----------
    Le résident déclare sur l'honneur une absence de tout son foyer et la signe.
    Le camping la reçoit dans Facturation › Absences, l'accepte (les nuits
