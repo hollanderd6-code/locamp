@@ -188,6 +188,7 @@ select{appearance:none;-webkit-appearance:none;cursor:pointer;padding-right:38px
 body[data-onglet] .content > section{display:none}
 
 body[data-onglet="solde"] #hero-solde:not(.hidden),
+body[data-onglet="solde"] #sec-annonces:not(.hidden),
 body[data-onglet="solde"] #sec-sejours:not(.hidden),
 body[data-onglet="factures"] #sec-factures:not(.hidden),
 body[data-onglet="messages"] #sec-messages:not(.hidden),
@@ -740,3 +741,10 @@ body[data-onglet="documents"] #sec-absence{order:0}
 .badge.envoyee{background:var(--laiton-pale);color:#96702F}
 .badge.acceptee{background:var(--sapin-pale);color:var(--sapin)}
 .badge.refusee{background:var(--rouge-pale);color:var(--rouge)}
+
+/* Annonces du camping */
+#sec-annonces{background:#FFF8EC;border:1px solid #F0DDB8;padding:16px 18px}
+#sec-annonces .ann + .ann{border-top:1px solid #F0DDB8;margin-top:12px;padding-top:12px}
+#sec-annonces .ann-titre{font-weight:700;font-size:15.5px;color:#6B4A12;display:flex;gap:8px;align-items:center}
+#sec-annonces .ann-quand{font-size:12.5px;font-weight:600;color:#96702F;margin-top:2px}
+#sec-annonces .ann-corps{font-size:14px;line-height:1.55;color:var(--encre);margin-top:6px;white-space:pre-line}

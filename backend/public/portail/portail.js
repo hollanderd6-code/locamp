@@ -228,6 +228,7 @@ async function chargerEspace() {
   const { resident, emplacement, camping, paiement_en_ligne } = moi;
   window._taxeSejour = !!moi.taxe_sejour;
   if (window.absCharger) window.absCharger();
+  if (window.annCharger) window.annCharger();
   // Paiement en ligne : masqué dans l'app mobile (conformité Apple Guideline 3.1.1), gardé sur le web.
   window._payok = !!paiement_en_ligne && !window.LOCAMP_NATIVE;
 
@@ -904,6 +905,10 @@ $('#sig-signer').addEventListener('click', async () => {
     if (!notif) return;
     if (notif.type === 'nouveau_message') scrollVers('#fil-messages');
     else if (notif.type === 'nouvelle_facture' || notif.type === 'paiement_confirme') scrollVers('#liste-factures');
+    else if (notif.type === 'annonce') {
+      if (typeof window.allerOnglet === 'function') window.allerOnglet('solde');
+      setTimeout(() => scrollVers('#sec-annonces'), 150);
+    }
     else if (notif.type === 'absence_traitee') {
       if (typeof window.allerOnglet === 'function') window.allerOnglet('documents');
       setTimeout(() => scrollVers('#sec-absence'), 150);
@@ -1142,3 +1147,27 @@ $('#sig-signer').addEventListener('click', async () => {
   // Appelée par chargerEspace() dès que l'on sait si le camping applique la taxe.
   window.absCharger = charger;
 })();
+
+
+/* ==================== ANNONCES DU CAMPING ====================
+   Bandeau en haut de l'accueil : coupure d'eau, travaux, fermeture de
+   l'accueil… tant que la date de fin n'est pas passée. */
+window.annCharger = async function () {
+  const sec = $('#sec-annonces');
+  if (!sec) return;
+  let r;
+  try { r = await api('/api/portail/annonces'); } catch { return; }
+  const l = (r && r.annonces) || [];
+  if (!l.length) { sec.classList.add('hidden'); sec.innerHTML = ''; return; }
+  const quand = (a) => {
+    if (a.debut && a.fin && a.debut !== a.fin) return `Du ${dfr(a.debut)} au ${dfr(a.fin)}`;
+    if (a.debut) return `Le ${dfr(a.debut)}`;
+    if (a.fin) return `Jusqu\u2019au ${dfr(a.fin)}`;
+    return '';
+  };
+  sec.innerHTML = l.map((a) => `<div class="ann">
+    <div class="ann-titre"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11v2a1 1 0 0 0 1 1h2l5 4V6L6 10H4a1 1 0 0 0-1 1z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg>${esc(a.titre)}</div>
+    ${quand(a) ? `<div class="ann-quand">${quand(a)}</div>` : ''}
+    <div class="ann-corps">${esc(a.corps)}</div></div>`).join('');
+  sec.classList.remove('hidden');
+};
