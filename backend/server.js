@@ -270,6 +270,8 @@ app.use(express.static('public', {
      quotidien 08:00   POST /api/cron/echeances
      1er du mois 06:00 POST /api/cron/facturation-mensuelle
      toutes les 15 min POST /api/cron/notifs-differees  (horaires de notification)
+   Ou plus simple : UN seul Cron Job toutes les 15 min sur POST /api/cron/tout,
+   qui lance chacune de ces tâches à son heure (heure de Paris).
 
    Si ces tâches semblent ne plus s'exécuter, c'est ici qu'il faut
    regarder : le code n'en déclenche plus aucune de lui-même. */
