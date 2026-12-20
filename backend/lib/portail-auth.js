@@ -250,10 +250,23 @@ async function connexion(email, mot_de_passe) {
     if (await bcrypt.compare(mot_de_passe || '', f.mot_de_passe_hash)) ok.push(f);
   }
   if (!ok.length) return { error: 'E-mail ou mot de passe incorrect.', code: 401 };
-  if (ok.length === 1) return { token: sessionToken(ok[0]) };
+  // Dans un même camping, toutes ses fiches s'ouvrent ensemble (un seul espace,
+  // tous ses emplacements). Le choix ne reste que s'il loue dans plusieurs campings.
+  const parCamping = new Map();
+  for (const f of ok) {
+    if (!parCamping.has(f.camping_id)) parCamping.set(f.camping_id, []);
+    parCamping.get(f.camping_id).push(f);
+  }
+  if (parCamping.size === 1) return { token: sessionToken(ok[0]) };
 
   const noms = await libelles(ok);
-  return { espaces: ok.map((f) => ({ token: sessionToken(f), libelle: noms[f.id] })) };
+  return { espaces: [...parCamping.values()].map((fs) => {
+    const camping = noms[fs[0].id].split(' — ')[0];
+    const nums = fs.map((f) => (noms[f.id].split(' — emplacement ')[1] || null)).filter(Boolean);
+    const libelle = nums.length > 1 ? `${camping} — emplacements ${nums.join(', ')}`
+      : nums.length ? `${camping} — emplacement ${nums[0]}` : camping;
+    return { token: sessionToken(fs[0]), libelle };
+  }) };
 }
 
 module.exports = {
