@@ -141,6 +141,27 @@ router.post('/mdp-reinit', async (req, res) => {
 
 router.use(authResident);
 
+// Un seul espace pour toutes les fiches du locataire dans ce camping : celles qui
+// portent la même adresse e-mail (deux emplacements, par exemple). req.rids liste
+// leurs id ; la fiche de connexion reste req.resident (messages, dépôts…).
+const fichesCache = new Map();
+async function fichesDuLocataire(r) {
+  const c = fichesCache.get(r.id);
+  if (c && Date.now() - c.t < 60 * 1000) return c.f;
+  let f = [];
+  try { f = (await pauth.parEmail(r.email)).filter((x) => x.camping_id === r.camping_id); } catch { f = []; }
+  if (!f.some((x) => x.id === r.id)) f.unshift({ id: r.id, camping_id: r.camping_id, emplacement_id: null });
+  f = f.map(({ id, emplacement_id }) => ({ id, emplacement_id }));
+  if (fichesCache.size > 5000) fichesCache.clear();
+  fichesCache.set(r.id, { t: Date.now(), f });
+  return f;
+}
+router.use(async (req, res, next) => {
+  req.fiches = await fichesDuLocataire(req.resident);
+  req.rids = req.fiches.map((x) => x.id);
+  next();
+});
+
 // Dernière visite de l'espace (site ou appli) : au plus une écriture par
 // résident toutes les 10 minutes, sans retarder la réponse.
 const visites = new Map();
@@ -170,19 +191,28 @@ router.get('/moi', async (req, res) => {
       const { data } = await supabase.from('emplacements').select('numero,secteur,type').eq('id', resident.emplacement_id).maybeSingle();
       emplacement = data || null;
     }
+    // Toutes ses fiches (plusieurs emplacements) : l'espace les montre ensemble.
+    let emplacements = [];
+    const eids = req.fiches.map((x) => x.emplacement_id).filter(Boolean);
+    if (eids.length) {
+      const { data } = await supabase.from('emplacements').select('id,numero,secteur,type').in('id', eids);
+      const par = {}; (data || []).forEach((e) => { par[e.id] = e; });
+      emplacements = req.fiches.filter((x) => par[x.emplacement_id])
+        .map((x) => ({ resident_id: x.id, numero: par[x.emplacement_id].numero, secteur: par[x.emplacement_id].secteur || null }));
+    }
     // Solde repris d'avant Locamp : ce qu'il reste à régler (débiteur) ou l'avance (créditeur).
     // Les applis l'ajoutent au total des factures ; un champ absent = rien à reprendre.
     let solde_repris = null;
-    const { reprise, reste } = await resteReprise(req.resident.camping_id, resident.id);
-    if (reprise) {
-      solde_repris = {
-        date_reprise: reprise.date_reprise,
-        reste: reprise.montant > 0 ? reste : 0,
-        avance: reprise.montant < 0 ? Math.round(-reprise.montant * 100) / 100 : 0,
-      };
+    for (const rid of req.rids) {
+      const { reprise, reste } = await resteReprise(req.resident.camping_id, rid);
+      if (!reprise) continue;
+      solde_repris = solde_repris || { date_reprise: reprise.date_reprise, reste: 0, avance: 0 };
+      if (reprise.date_reprise < solde_repris.date_reprise) solde_repris.date_reprise = reprise.date_reprise;
+      if (reprise.montant > 0) solde_repris.reste = Math.round((solde_repris.reste + reste) * 100) / 100;
+      else solde_repris.avance = Math.round((solde_repris.avance - reprise.montant) * 100) / 100;
     }
     res.json({
-      resident, emplacement, solde_repris,
+      resident, emplacement, emplacements, solde_repris,
       camping: { nom: camping?.nom || camping?.raison_sociale || 'Votre camping' },
       paiement_en_ligne: !!process.env.STRIPE_SECRET_KEY,
       delai_paiement: Number(camping?.parametres?.facturation?.delai_paiement ?? 30),
@@ -196,8 +226,8 @@ router.get('/factures', async (req, res) => {
   try {
     const [{ data, error }, { data: camping }] = await Promise.all([
       supabase.from('factures')
-        .select('id,numero,periode,date_emission,total_ttc,montant_regle,statut')
-        .eq('camping_id', req.resident.camping_id).eq('resident_id', req.resident.id)
+        .select('id,resident_id,numero,periode,date_emission,total_ttc,montant_regle,statut')
+        .eq('camping_id', req.resident.camping_id).in('resident_id', req.rids)
         .order('date_emission', { ascending: false }),
       supabase.from('campings').select('parametres').eq('id', req.resident.camping_id).maybeSingle(),
     ]);
@@ -225,7 +255,7 @@ router.get('/factures', async (req, res) => {
 router.get('/factures/:id/pdf', async (req, res) => {
   try {
     const { data: f } = await supabase.from('factures').select('*')
-      .eq('camping_id', req.resident.camping_id).eq('resident_id', req.resident.id).eq('id', req.params.id).maybeSingle();
+      .eq('camping_id', req.resident.camping_id).in('resident_id', req.rids).eq('id', req.params.id).maybeSingle();
     if (!f || !visibleAuLocataire(f)) return res.status(404).json({ error: 'Facture introuvable' });
     const path = f.pdf_path || await genererPdfFacture(req.resident.camping_id, f);
     const url = await signedUrl(path, 120, nomFichierFacture(f, null));
@@ -237,8 +267,8 @@ router.get('/factures/:id/pdf', async (req, res) => {
 router.get('/prestations', async (req, res) => {
   try {
     const { data, error } = await supabase.from('prestations')
-      .select('id,type,designation,date_debut,date_fin,quantite,montant_ttc,statut')
-      .eq('camping_id', req.resident.camping_id).eq('resident_id', req.resident.id)
+      .select('id,resident_id,type,designation,date_debut,date_fin,quantite,montant_ttc,statut')
+      .eq('camping_id', req.resident.camping_id).in('resident_id', req.rids)
       .eq('statut', 'en_cours')
       .order('date_debut', { ascending: true, nullsFirst: false });
     if (error) throw error;
@@ -254,7 +284,7 @@ router.get('/prestations', async (req, res) => {
 router.post('/factures/:id/payer', async (req, res) => {
   try {
     const { data: f } = await supabase.from('factures').select('*')
-      .eq('camping_id', req.resident.camping_id).eq('resident_id', req.resident.id).eq('id', req.params.id).maybeSingle();
+      .eq('camping_id', req.resident.camping_id).in('resident_id', req.rids).eq('id', req.params.id).maybeSingle();
     if (!f || !visibleAuLocataire(f)) return res.status(404).json({ error: 'Facture introuvable' });
     const base = process.env.PUBLIC_APP_URL || `https://${req.headers.host}`;
     const out = await checkoutFacture(f, req.resident.camping_id, base);
@@ -269,8 +299,8 @@ router.post('/factures/:id/payer', async (req, res) => {
 router.get('/documents', async (req, res) => {
   try {
     const { data, error } = await supabase.from('documents')
-      .select('id,type,nom_fichier,date_expiration,created_at')
-      .eq('camping_id', req.resident.camping_id).eq('resident_id', req.resident.id)
+      .select('id,resident_id,type,nom_fichier,date_expiration,created_at')
+      .eq('camping_id', req.resident.camping_id).in('resident_id', req.rids)
       .order('created_at', { ascending: false });
     if (error) throw error;
     res.json({ documents: data });
@@ -281,7 +311,7 @@ router.get('/documents', async (req, res) => {
 router.get('/documents/:id/url', async (req, res) => {
   try {
     const { data: doc } = await supabase.from('documents').select('id,storage_path')
-      .eq('camping_id', req.resident.camping_id).eq('resident_id', req.resident.id).eq('id', req.params.id).maybeSingle();
+      .eq('camping_id', req.resident.camping_id).in('resident_id', req.rids).eq('id', req.params.id).maybeSingle();
     if (!doc) return res.status(404).json({ error: 'Document introuvable' });
     const url = await signedUrl(doc.storage_path, 120);
     res.json({ url, expires_in: 120 });
@@ -310,15 +340,15 @@ router.post('/documents', upload.single('file'), async (req, res) => {
 router.get('/messages', async (req, res) => {
   try {
     const { data, error } = await supabase.from('messages').select('id,auteur,corps,created_at,lu')
-      .eq('camping_id', req.resident.camping_id).eq('resident_id', req.resident.id)
+      .eq('camping_id', req.resident.camping_id).in('resident_id', req.rids)
       .order('created_at', { ascending: true });
     if (error) throw error;
     await supabase.from('messages').update({ lu: true })
-      .eq('camping_id', req.resident.camping_id).eq('resident_id', req.resident.id)
+      .eq('camping_id', req.resident.camping_id).in('resident_id', req.rids)
       .eq('auteur', 'camping').eq('lu', false);
     // Lire le fil vaut lecture des notifications « nouveau message ».
     const { error: eN } = await supabase.from('notifications').update({ lu: true, lu_at: new Date().toISOString() })
-      .eq('destinataire_resident_id', req.resident.id).eq('type', 'nouveau_message').eq('lu', false);
+      .in('destinataire_resident_id', req.rids).eq('type', 'nouveau_message').eq('lu', false);
     if (eN) console.error('[portail:notifs-lues]', eN.message);
     res.json({ messages: data || [] });
   } catch (e) {
@@ -368,15 +398,15 @@ router.get('/annonces', async (req, res) => {
     const { data, error } = await supabase.from('annonces').select('id,categorie,titre,corps,secteurs,debut,fin,retiree_le,created_at')
       .eq('camping_id', req.resident.camping_id).is('retiree_le', null).order('created_at', { ascending: false }).limit(30);
     if (error) return res.json({ annonces: [] });   // table pas encore créée
-    const { data: r } = await supabase.from('residents').select('emplacement_id').eq('id', req.resident.id).maybeSingle();
-    let secteur = null;
-    if (r && r.emplacement_id) {
-      const { data: e } = await supabase.from('emplacements').select('secteur').eq('id', r.emplacement_id).maybeSingle();
-      secteur = (e && e.secteur) || null;
+    const eids = req.fiches.map((x) => x.emplacement_id).filter(Boolean);
+    let secteurs = [];
+    if (eids.length) {
+      const { data: es } = await supabase.from('emplacements').select('secteur').in('id', eids);
+      secteurs = (es || []).map((e) => e.secteur).filter(Boolean);
     }
     const auj = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Paris' });
     const annonces = (data || []).filter((a) => ANN.active(a, auj)
-      && (!(a.secteurs || []).length || (secteur && a.secteurs.includes(secteur))))
+      && (!(a.secteurs || []).length || a.secteurs.some((x) => secteurs.includes(x))))
       .map(({ id, categorie, titre, corps, debut, fin, created_at }) => ({ id, categorie, titre, corps, debut, fin, created_at }));
     res.json({ annonces });
   } catch (e) { console.error('[portail:annonces]', e.message); res.json({ annonces: [] }); }
@@ -392,8 +422,8 @@ const ABS_ERR_MIGRATION = /absences_declarees|42P01|PGRST205/;
 router.get('/absences', async (req, res) => {
   try {
     const { data, error } = await supabase.from('absences_declarees')
-      .select('id,date_depart,date_retour,nuits,motif,statut,signe_le,traite_le,reponse')
-      .eq('camping_id', req.resident.camping_id).eq('resident_id', req.resident.id)
+      .select('id,resident_id,date_depart,date_retour,nuits,motif,statut,signe_le,traite_le,reponse')
+      .eq('camping_id', req.resident.camping_id).in('resident_id', req.rids)
       .order('date_depart', { ascending: false }).limit(50);
     if (error) {
       if (ABS_ERR_MIGRATION.test(`${error.code || ''} ${error.message || ''}`)) return res.json({ absences: [], indisponible: true });
@@ -412,43 +442,53 @@ router.post('/absences', async (req, res) => {
     const err = verifierDeclaration(b);
     if (err) return res.status(400).json({ error: err });
 
-    const { data: r } = await supabase.from('residents').select('id,civilite,nom,prenom')
-      .eq('id', req.resident.id).eq('camping_id', req.resident.camping_id).maybeSingle();
-    if (!r) return res.status(404).json({ error: 'Introuvable' });
-
-    // Une absence qui en chevauche une autre déjà envoyée ou acceptée : on le dit.
-    const { data: autres } = await supabase.from('absences_declarees').select('date_depart,date_retour,statut')
-      .eq('camping_id', req.resident.camping_id).eq('resident_id', r.id).neq('statut', 'refusee');
-    if ((autres || []).some((a) => a.date_depart < b.date_retour && b.date_depart < a.date_retour)) {
+    // Le foyer est absent de tous ses emplacements : une déclaration par fiche,
+    // sauf celles qui ont déjà une absence sur une partie de ces dates.
+    const { data: fiches } = await supabase.from('residents').select('id,civilite,nom,prenom')
+      .eq('camping_id', req.resident.camping_id).in('id', req.rids);
+    if (!(fiches || []).length) return res.status(404).json({ error: 'Introuvable' });
+    const { data: autres } = await supabase.from('absences_declarees').select('resident_id,date_depart,date_retour,statut')
+      .eq('camping_id', req.resident.camping_id).in('resident_id', req.rids).neq('statut', 'refusee');
+    const chevauche = (rid) => (autres || []).some((a) => a.resident_id === rid
+      && a.date_depart < b.date_retour && b.date_depart < a.date_retour);
+    const aDeclarer = fiches.filter((r) => !chevauche(r.id));
+    if (!aDeclarer.length) {
       return res.status(409).json({ error: 'Vous avez déjà déclaré une absence sur une partie de ces dates.' });
     }
 
-    const ligne = {
-      camping_id: req.resident.camping_id, resident_id: r.id,
-      date_depart: b.date_depart, date_retour: b.date_retour, nuits: totalNuits(b.date_depart, b.date_retour),
-      motif: String(b.motif || '').trim().slice(0, 300) || null,
-      signature_png: b.signature_png, statut: 'envoyee',
-      signataire: [r.civilite, r.prenom, r.nom].filter(Boolean).join(' '),
-      signe_le: new Date().toISOString(),
-      ip: req.headers['x-forwarded-for']?.split(',')[0]?.trim() || req.ip || null,
-      user_agent: String(req.headers['user-agent'] || '').slice(0, 300) || null,
-    };
-    ligne.empreinte = empreinteDeclaration(ligne);
-    const { data, error } = await supabase.from('absences_declarees').insert(ligne)
-      .select('id,date_depart,date_retour,nuits,motif,statut,signe_le').single();
-    if (error) {
-      if (ABS_ERR_MIGRATION.test(`${error.code || ''} ${error.message || ''}`)) return res.status(503).json({ error: 'Ce service n’est pas encore ouvert par votre camping.' });
-      throw error;
+    const signeLe = new Date().toISOString();
+    let data = null;
+    for (const r of aDeclarer) {
+      const ligne = {
+        camping_id: req.resident.camping_id, resident_id: r.id,
+        date_depart: b.date_depart, date_retour: b.date_retour, nuits: totalNuits(b.date_depart, b.date_retour),
+        motif: String(b.motif || '').trim().slice(0, 300) || null,
+        signature_png: b.signature_png, statut: 'envoyee',
+        signataire: [r.civilite, r.prenom, r.nom].filter(Boolean).join(' '),
+        signe_le: signeLe,
+        ip: req.headers['x-forwarded-for']?.split(',')[0]?.trim() || req.ip || null,
+        user_agent: String(req.headers['user-agent'] || '').slice(0, 300) || null,
+      };
+      ligne.empreinte = empreinteDeclaration(ligne);
+      const { data: d, error } = await supabase.from('absences_declarees').insert(ligne)
+        .select('id,date_depart,date_retour,nuits,motif,statut,signe_le').single();
+      if (error) {
+        if (ABS_ERR_MIGRATION.test(`${error.code || ''} ${error.message || ''}`)) return res.status(503).json({ error: 'Ce service n’est pas encore ouvert par votre camping.' });
+        throw error;
+      }
+      data = data || d;
+      await auditPortail(req, req.resident, 'portail_absence', { entite: 'absences_declarees', entite_id: d.id,
+        apres: { du: d.date_depart, au: d.date_retour, nuits: d.nuits, resident_id: r.id } });
     }
-    await auditPortail(req, req.resident, 'portail_absence', { entite: 'absences_declarees', entite_id: data.id,
-      apres: { du: data.date_depart, au: data.date_retour, nuits: data.nuits } });
 
+    const r = aDeclarer[0];
     const dfr = (d) => d.split('-').reverse().join('/');
     const { creerNotifsStaff } = require('../lib/notifications');
     creerNotifsStaff(req.resident.camping_id, {
       type: 'absence_declaree', perm: 'facturer',
       titre: `Absence déclarée par ${[r.prenom, r.nom].filter(Boolean).join(' ') || 'un résident'}`,
-      corps: `Du ${dfr(data.date_depart)} au ${dfr(data.date_retour)} (${data.nuits} nuit${data.nuits > 1 ? 's' : ''}) — à valider pour la taxe de séjour.`,
+      corps: `Du ${dfr(data.date_depart)} au ${dfr(data.date_retour)} (${data.nuits} nuit${data.nuits > 1 ? 's' : ''})`
+        + (aDeclarer.length > 1 ? ` — ${aDeclarer.length} emplacements` : '') + ' — à valider pour la taxe de séjour.',
       entite: 'absence', entite_id: data.id, lien: '#/absences', donnees: { resident_id: r.id },
     }).catch((e) => console.error('[portail:absence notif]', e.message));
 
@@ -521,9 +561,9 @@ router.post('/demande-suppression', async (req, res) => {
 router.get('/signatures', async (req, res) => {
   try {
     const { data, error } = await supabase.from('documents_signature')
-      .select('id,titre,message,nb_pages,champs,statut,date_envoi,date_signature,storage_signe')
+      .select('id,resident_id,titre,message,nb_pages,champs,statut,date_envoi,date_signature,storage_signe')
       .eq('camping_id', req.resident.camping_id)
-      .eq('resident_id', req.resident.id)
+      .in('resident_id', req.rids)
       .in('statut', ['envoye', 'signe'])
       .order('created_at', { ascending: false });
     if (error) throw error;
@@ -543,7 +583,7 @@ router.get('/signatures/:id', async (req, res) => {
   try {
     const { data: doc } = await supabase.from('documents_signature').select('*')
       .eq('camping_id', req.resident.camping_id)
-      .eq('resident_id', req.resident.id)
+      .in('resident_id', req.rids)
       .eq('id', req.params.id).maybeSingle();
     if (!doc) return res.status(404).json({ error: 'Document introuvable' });
 
@@ -562,10 +602,14 @@ router.get('/signatures/:id', async (req, res) => {
 router.post('/signatures/:id/signer', async (req, res) => {
   try {
     const { signerDocument } = require('../lib/signature');
+    // signerDocument retrouve le document par son jeton : on le prend sur le
+    // document du locataire (la session du portail vaut authentification).
+    const { data: doc } = await supabase.from('documents_signature').select('id,jeton')
+      .eq('camping_id', req.resident.camping_id).in('resident_id', req.rids)
+      .eq('id', req.params.id).maybeSingle();
+    if (!doc || !doc.jeton) return res.status(404).json({ error: 'Document introuvable' });
     const out = await signerDocument({
-      campingId: req.resident.camping_id,
-      documentId: req.params.id,
-      residentId: req.resident.id,
+      jeton: doc.jeton,
       corps: req.body || {},
       ip: (req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.ip || 'inconnue',
       userAgent: req.headers['user-agent'] || null,
@@ -589,7 +633,7 @@ router.get('/notifications', async (req, res) => {
     let q = supabase.from('notifications')
       .select('id,type,titre,corps,entite,entite_id,lien,donnees,lu,lu_at,created_at')
       .eq('camping_id', req.resident.camping_id)
-      .eq('destinataire_resident_id', req.resident.id)
+      .in('destinataire_resident_id', req.rids)
       .order('created_at', { ascending: false })
       .limit(limit);
     if (req.query.statut === 'non-lus') q = q.eq('lu', false);
@@ -608,7 +652,7 @@ router.get('/notifications/compteur', async (req, res) => {
     const { count, error } = await supabase.from('notifications')
       .select('id', { count: 'exact', head: true })
       .eq('camping_id', req.resident.camping_id)
-      .eq('destinataire_resident_id', req.resident.id)
+      .in('destinataire_resident_id', req.rids)
       .eq('lu', false);
     if (error) throw error;
     res.json({ non_lues: count || 0 });
@@ -624,7 +668,7 @@ router.post('/notifications/:id/lu', async (req, res) => {
     const { data, error } = await supabase.from('notifications')
       .update({ lu: true, lu_at: new Date().toISOString() })
       .eq('camping_id', req.resident.camping_id)
-      .eq('destinataire_resident_id', req.resident.id)
+      .in('destinataire_resident_id', req.rids)
       .eq('id', req.params.id)
       .select('id').maybeSingle();
     if (error) throw error;
@@ -639,7 +683,7 @@ router.post('/notifications/tout-lu', async (req, res) => {
     const { error } = await supabase.from('notifications')
       .update({ lu: true, lu_at: new Date().toISOString() })
       .eq('camping_id', req.resident.camping_id)
-      .eq('destinataire_resident_id', req.resident.id)
+      .in('destinataire_resident_id', req.rids)
       .eq('lu', false);
     if (error) throw error;
     res.json({ ok: true });
@@ -673,7 +717,7 @@ router.delete('/push/register', async (req, res) => {
     const token = (req.body && req.body.token) || req.query.token;
     if (!token) return res.status(400).json({ error: 'token requis' });
     await supabase.from('push_tokens').delete()
-      .eq('resident_id', req.resident.id).eq('token', token);
+      .in('resident_id', req.rids).eq('token', token);
     res.json({ ok: true });
   } catch (e) { console.error('[portail:push-delete]', e.message); res.status(500).json({ error: 'Erreur serveur' }); }
 });

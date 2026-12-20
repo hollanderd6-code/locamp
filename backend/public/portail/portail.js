@@ -227,6 +227,10 @@ async function chargerEspace() {
   ]);
   const { resident, emplacement, camping, paiement_en_ligne } = moi;
   window._taxeSejour = !!moi.taxe_sejour;
+  // Plusieurs emplacements dans le même espace : chaque élément dit le sien.
+  const empls = moi.emplacements || [];
+  window._empl = {};
+  if (empls.length > 1) empls.forEach((e) => { window._empl[e.resident_id] = e.numero; });
   if (window.absCharger) window.absCharger();
   if (window.annCharger) window.annCharger();
   // Paiement en ligne : masqué dans l'app mobile (conformité Apple Guideline 3.1.1), gardé sur le web.
@@ -244,7 +248,8 @@ async function chargerEspace() {
      redecouper la chaine apres coup casserait sur un nom contenant un point
      median. */
   {
-    const bouts = [camping?.nom, emplacement ? `Emplacement ${emplacement.numero}` : null].filter(Boolean);
+    const bouts = [camping?.nom, empls.length > 1 ? `Emplacements ${empls.map((e) => e.numero).join(' · ')}`
+      : (emplacement ? `Emplacement ${emplacement.numero}` : null)].filter(Boolean);
     const el = $('#sous-titre');
     el.innerHTML = '';
     if (bouts.length) {
@@ -298,7 +303,7 @@ async function chargerEspace() {
       <div class="fac">
         <div>
           <div class="l1">${esc(p.designation)}</div>
-          <div class="l2">${esc(TYPELIB[p.type] || p.type)}${p.date_debut ? ` · du ${dfr(p.date_debut)}${p.date_fin ? ' au ' + dfr(p.date_fin) : ''}` : ''}</div>
+          <div class="l2">${esc(TYPELIB[p.type] || p.type)}${empl(p)}${p.date_debut ? ` · du ${dfr(p.date_debut)}${p.date_fin ? ' au ' + dfr(p.date_fin) : ''}` : ''}</div>
         </div>
         <div class="actions"><span class="m">${eur(p.montant_ttc)}</span></div>
       </div>`).join('');
@@ -332,7 +337,7 @@ async function chargerEspace() {
     const payable = window._payok && f.reste > 0.004 && !['avoir', 'annulee'].includes(f.statut);
     return `
     <article class="fac${e.cls === 'rouge' ? ' retard' : ''}">
-      <div class="fac-l1"><div><h3>${esc(titreFacture(f))}</h3><div class="l2">${esc(f.numero)}</div></div>
+      <div class="fac-l1"><div><h3>${esc(titreFacture(f))}</h3><div class="l2">${esc(f.numero)}${empl(f)}</div></div>
         <span class="m">${eur(f.total_ttc)}</span></div>
       <div class="fac-l2"><span class="etiq ${e.cls}">${esc(e.txt)}</span>
         <div class="actions">
@@ -345,7 +350,7 @@ async function chargerEspace() {
   // documents
   $('#liste-docs').innerHTML = documents.length ? documents.map((d) => `
     <div class="doc">
-      <div><div class="t">${esc(libType(d.type))}</div><div class="d">${esc(d.nom_fichier || '')} · ${dfr(d.created_at)}</div></div>
+      <div><div class="t">${esc(libType(d.type))}</div><div class="d">${esc(d.nom_fichier || '')} · ${dfr(d.created_at)}${empl(d)}</div></div>
       <button class="btn btn-ghost btn-sm" onclick="voirDoc('${d.id}')">Ouvrir</button>
     </div>`).join('') : '<p class="note">Aucun document dans votre dossier.</p>';
 
@@ -427,6 +432,11 @@ setInterval(async () => {
   try { const { messages } = await api('/api/portail/messages'); renderMessages(messages || []); } catch (e) {}
 }, 8000);
 
+// « · Emplacement 12 » quand l'espace regroupe plusieurs emplacements.
+function empl(x) {
+  const n = x && window._empl && window._empl[x.resident_id];
+  return n ? ` · Emplacement ${esc(n)}` : '';
+}
 function libStatut(s) {
   return { emise: 'à régler', partielle: 'partiellement réglée', reglee: 'réglée', en_retard: 'en retard', avoir: 'avoir', annulee: 'annulée' }[s] || s;
 }
@@ -592,7 +602,7 @@ async function chargerSignatures() {
         <div class="fac" data-a-signer>
           <div>
             <div class="l1">${esc(d.titre)}</div>
-            <div class="l2">${d.nb_pages || 1} page(s) · <strong style="color:var(--rouge)">signature requise</strong></div>
+            <div class="l2">${d.nb_pages || 1} page(s)${empl(d)} · <strong style="color:var(--rouge)">signature requise</strong></div>
           </div>
           <div class="actions">
             <button class="btn btn-primary btn-sm" onclick="ouvrirSignature('${d.id}')">Lire et signer</button>
@@ -602,7 +612,7 @@ async function chargerSignatures() {
         <div class="fac">
           <div>
             <div class="l1">${esc(d.titre)}</div>
-            <div class="l2">Signé le ${dfr(d.date_signature)} · <span class="badge reglee">signé</span></div>
+            <div class="l2">Signé le ${dfr(d.date_signature)}${empl(d)} · <span class="badge reglee">signé</span></div>
           </div>
           <div class="actions">
             <button class="btn btn-ghost btn-sm" onclick="ouvrirSignature('${d.id}')">Consulter</button>
@@ -1069,7 +1079,7 @@ $('#sig-signer').addEventListener('click', async () => {
       <div class="fac">
         <div>
           <div class="l1">Du ${dfr(a.date_depart)} au ${dfr(a.date_retour)}</div>
-          <div class="l2">${a.nuits} nuit${a.nuits > 1 ? 's' : ''}${a.motif ? ' · ' + esc(a.motif) : ''} · signée le ${dfr(String(a.signe_le).slice(0, 10))}</div>
+          <div class="l2">${a.nuits} nuit${a.nuits > 1 ? 's' : ''}${empl(a)}${a.motif ? ' · ' + esc(a.motif) : ''} · signée le ${dfr(String(a.signe_le).slice(0, 10))}</div>
           ${a.statut === 'refusee' && a.reponse ? `<div class="l2" style="color:var(--rouge)">${esc(a.reponse)}</div>` : ''}
         </div>
         <div class="actions"><span class="badge ${a.statut}">${ST[a.statut] || a.statut}</span></div>

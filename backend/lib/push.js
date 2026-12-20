@@ -91,22 +91,37 @@ async function envoyer(canal, tokens, { titre, corps, donnees = {}, badge = 1 })
 async function nonLues({ userId = null, residentId = null }) {
   try {
     let q = supabase.from('notifications').select('id', { count: 'exact', head: true }).eq('lu', false);
-    q = residentId ? q.eq('destinataire_resident_id', residentId) : q.eq('destinataire_user_id', userId);
+    q = residentId ? (Array.isArray(residentId) ? q.in('destinataire_resident_id', residentId) : q.eq('destinataire_resident_id', residentId))
+      : q.eq('destinataire_user_id', userId);
     const { count, error } = await q;
     if (error) throw error;
     return Math.max(1, count || 0);
   } catch { return 1; }
 }
 
+// Les fiches d'un même locataire dans un camping (même adresse e-mail) : le
+// téléphone est enregistré sur l'une, il doit sonner pour toutes.
+async function fichesSoeurs(residentId) {
+  try {
+    const { data: r } = await supabase.from('residents').select('id,camping_id,email').eq('id', residentId).maybeSingle();
+    const e = String((r && r.email) || '').trim().toLowerCase();
+    if (!r || !e) return [residentId];
+    const { data } = await supabase.from('residents').select('id,email').eq('camping_id', r.camping_id).ilike('email', e);
+    const ids = (data || []).filter((x) => String(x.email || '').trim().toLowerCase() === e).map((x) => x.id);
+    return ids.includes(residentId) ? ids : [residentId, ...ids];
+  } catch { return [residentId]; }
+}
+
 // Push à un résident (app portail).
 async function pushResident(residentId, { titre, corps, donnees } = {}) {
   try {
     if (!residentId || !titre) return { envoyes: 0 };
+    const ids = await fichesSoeurs(residentId);
     const { data } = await supabase.from('push_tokens').select('token')
-      .eq('canal', 'portail').eq('resident_id', residentId);
-    const tokens = (data || []).map((t) => t.token);
+      .eq('canal', 'portail').in('resident_id', ids);
+    const tokens = [...new Set((data || []).map((t) => t.token))];
     if (!tokens.length) return { envoyes: 0 };
-    const badge = await nonLues({ residentId });
+    const badge = await nonLues({ residentId: ids });
     return await envoyer('portail', tokens, { titre, corps, donnees, badge });
   } catch (e) { console.error('[push:resident]', e.message); return { envoyes: 0 }; }
 }
