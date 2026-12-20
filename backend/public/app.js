@@ -1093,22 +1093,31 @@ window.retirerAnnonce = async (id) => {
 };
 
 window.messageRapide = async (presetResidentId) => {
-  const { residents } = await api('/api/residents');
-  const actifs = residents.filter((r) => r.actif !== false);
+  const [{ residents }, { emplacements }] = await Promise.all([
+    api('/api/residents'), api('/api/emplacements').catch(() => ({ emplacements: [] })),
+  ]);
+  const numEmpl = {}; (emplacements || []).forEach((e) => { numEmpl[e.id] = e.numero; });
+  const actifs = residents.filter((r) => r.actif !== false)
+    .map((r) => ({ ...r, parcelle: numEmpl[r.emplacement_id] || '' }))
+    .sort((a, b) => (!a.parcelle - !b.parcelle) || String(a.parcelle).localeCompare(String(b.parcelle), 'fr', { numeric: true }) || (a.nom || '').localeCompare(b.nom || '', 'fr'));
+  const choisis = new Set(presetResidentId ? [presetResidentId] : []);
   const MODELES = {
     colis: 'Bonjour, un colis est arrivé pour vous à l\u2019accueil. Vous pouvez venir le récupérer aux horaires d\u2019ouverture.',
     courrier: 'Bonjour, du courrier vous attend à l\u2019accueil.',
     visite: 'Bonjour, merci de passer à l\u2019accueil quand vous aurez un moment.',
     libre: '',
   };
+  const nomDe = (r) => `${r.prenom || ''} ${r.nom || ''}`.trim();
+  const sansAccent = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   openDrawer(`
-    <h2>Message à un résident</h2>
+    <h2>Message à un ou plusieurs résidents</h2>
     <form id="f-rapide" class="form-grid" style="margin-top:14px">
-      <label class="full">Résident *
-        <select name="resident_id" required>
-          <option value="">— choisir —</option>
-          ${actifs.map((r) => `<option value="${r.id}"${r.id === presetResidentId ? ' selected' : ''}>${esc(r.prenom || '')} ${esc(r.nom)}</option>`).join('')}
-        </select></label>
+      <div class="full">
+        <label for="rapide-cherche" style="display:block;margin-bottom:6px">Résidents *</label>
+        <div id="rapide-choisis" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px"></div>
+        <input id="rapide-cherche" type="search" placeholder="Nom ou n° de parcelle…" autocomplete="off" style="width:100%">
+        <div id="rapide-liste" style="max-height:230px;overflow:auto;border:1px solid var(--bord, #E2E5E1);border-radius:10px;margin-top:6px"></div>
+      </div>
       <label class="full">Modèle
         <select id="modele-rapide">
           <option value="colis">📦 Colis à l'accueil</option>
@@ -1117,20 +1126,65 @@ window.messageRapide = async (presetResidentId) => {
           <option value="libre">Message libre</option>
         </select></label>
       <div class="full"><textarea name="corps" required rows="4" style="width:100%;resize:vertical">${MODELES.colis}</textarea></div>
-      <div class="full"><button class="btn btn-primary btn-block">Envoyer</button></div>
+      <div class="full"><button class="btn btn-primary btn-block" id="rapide-envoyer">Envoyer</button></div>
     </form>`);
+
+  const majChoisis = () => {
+    const l = actifs.filter((r) => choisis.has(r.id));
+    $('#rapide-choisis').innerHTML = l.map((r) => `
+      <span class="etiq vert" style="display:inline-flex;align-items:center;gap:6px">${r.parcelle ? esc(r.parcelle) + ' · ' : ''}${esc(nomDe(r))}
+        <button type="button" data-retirer="${r.id}" aria-label="Retirer" style="border:0;background:none;cursor:pointer;font-size:14px;line-height:1;padding:0">×</button></span>`).join('');
+    $('#rapide-envoyer').textContent = l.length > 1 ? `Envoyer aux ${l.length} résidents` : 'Envoyer';
+  };
+  const majListe = () => {
+    const q = sansAccent($('#rapide-cherche').value.trim());
+    const l = actifs.filter((r) => !q || sansAccent(`${r.parcelle} ${r.nom} ${r.prenom}`).includes(q)
+      || sansAccent(`${r.prenom} ${r.nom}`).includes(q) || sansAccent(r.parcelle) === q);
+    $('#rapide-liste').innerHTML = l.length ? l.slice(0, 200).map((r) => `
+      <label style="display:flex;flex-direction:row;justify-content:flex-start;text-align:left;align-items:center;gap:10px;padding:8px 12px;border-bottom:1px solid var(--bord, #EEF0ED);cursor:pointer;font-weight:400;margin:0">
+        <input type="checkbox" data-id="${r.id}"${choisis.has(r.id) ? ' checked' : ''} style="width:auto">
+        <span style="min-width:52px;font-weight:600">${esc(r.parcelle || '—')}</span>
+        <span>${esc(nomDe(r))}</span>
+      </label>`).join('') : '<p class="muted" style="padding:10px 12px;margin:0">Aucun résident trouvé.</p>';
+  };
+  majChoisis(); majListe();
+  $('#rapide-cherche').addEventListener('input', majListe);
+  $('#rapide-cherche').addEventListener('keydown', (e) => {
+    // Entrée : coche le premier résultat (pratique en tapant un n° de parcelle).
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    const cb = $('#rapide-liste input[type=checkbox]:not(:checked)');
+    if (cb) { choisis.add(cb.dataset.id); majChoisis(); e.target.value = ''; majListe(); }
+  });
+  $('#rapide-liste').addEventListener('change', (e) => {
+    const id = e.target.dataset && e.target.dataset.id;
+    if (!id) return;
+    if (e.target.checked) choisis.add(id); else choisis.delete(id);
+    majChoisis();
+  });
+  $('#rapide-choisis').addEventListener('click', (e) => {
+    const id = e.target.dataset && e.target.dataset.retirer;
+    if (!id) return;
+    choisis.delete(id); majChoisis(); majListe();
+  });
   $('#modele-rapide').addEventListener('change', (e) => {
     $('#f-rapide').corps.value = MODELES[e.target.value] ?? '';
   });
   $('#f-rapide').addEventListener('submit', async (e) => {
     e.preventDefault();
-    const resident_id = e.target.resident_id.value;
+    const ids = [...choisis];
     const corps = e.target.corps.value.trim();
-    if (!resident_id || !corps) return;
-    try {
-      await api('/api/messages', { method: 'POST', body: { resident_id, corps } });
-      closeDrawer(); toast('Message envoyé (portail + e-mail)');
-    } catch (err) { toast(err.message, true); }
+    if (!ids.length) { toast('Choisissez au moins un résident', true); return; }
+    if (!corps) return;
+    const btn = $('#rapide-envoyer'); btn.disabled = true;
+    let ok = 0; const ratés = [];
+    for (const resident_id of ids) {
+      try { await api('/api/messages', { method: 'POST', body: { resident_id, corps } }); ok++; }
+      catch { const r = actifs.find((x) => x.id === resident_id); ratés.push(r ? nomDe(r) : resident_id); }
+    }
+    btn.disabled = false;
+    if (ratés.length) { toast(`Envoyé à ${ok} ; échec pour : ${ratés.join(', ')}`, true); return; }
+    closeDrawer(); toast(ok > 1 ? `Message envoyé à ${ok} résidents (portail + e-mail)` : 'Message envoyé (portail + e-mail)');
   });
 };
 
