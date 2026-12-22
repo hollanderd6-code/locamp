@@ -195,7 +195,7 @@ fun Racine(webView: WebView) {
                     }
                 }
             }
-            if (!connecte && Pont.chargement) CircularProgressIndicator(Modifier.align(Alignment.Center))
+            if (!connecte && (Pont.chargement || Pont.verification)) CircularProgressIndicator(Modifier.align(Alignment.Center))
         }
     }
 

@@ -47,6 +47,9 @@ targets:
       base:
         PRODUCT_NAME: LocampGestion
         PRODUCT_BUNDLE_IDENTIFIER: fr.locamp.gestion
+        # A augmenter a chaque envoi a Apple (publiee : 2.2 le 22/12/2026).
+        MARKETING_VERSION: "2.3"
+        CURRENT_PROJECT_VERSION: "1"
         INFOPLIST_FILE: Config/Gestion-Info.plist
         CODE_SIGN_ENTITLEMENTS: Config/Gestion.entitlements
         LOCAMP_URL: "https://locamp.fr/"

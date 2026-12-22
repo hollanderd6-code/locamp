@@ -26,7 +26,9 @@ import androidx.webkit.WebViewFeature
 import fr.locamp.app.messagerie.ClientApi
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -54,6 +56,8 @@ object Pont {
     // ---- Etat publie par le site ----
     var pret by mutableStateOf(false); private set
     var chargement by mutableStateOf(true); private set
+    /** Session enregistree en cours de verification par le site : roue d'attente, pas un ecran vide. */
+    var verification by mutableStateOf(false); private set
     var connecte by mutableStateOf(false); private set
     var etat by mutableStateOf<EtatWeb?>(null); private set
     var superposition by mutableStateOf(false); private set
@@ -88,6 +92,7 @@ object Pont {
 
     private val principal = Handler(Looper.getMainLooper())
     private val portee = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var attente: Job? = null
 
     // =====================================================================
     // Fabrication du WebView
@@ -306,6 +311,7 @@ object Pont {
             "session" -> {
                 val c = m.optBoolean("connecte")
                 connecte = c
+                if (c) verification = false
                 if (!c) {
                     etat = null; memoire.clear(); ecranPlus = null
                     accueilAuDemarrage = true
@@ -373,6 +379,7 @@ object Pont {
         override fun onPageFinished(view: WebView, url: String?) {
             chargement = false
             pontEmbarque()?.let { view.evaluateJavascript(it, null) }
+            attendreSession(view)
         }
 
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
@@ -388,6 +395,22 @@ object Pont {
             detruire()
             act?.recreate()
             return true
+        }
+    }
+
+    /** Tant qu'un jeton est enregistre et que le site n'a pas repondu (45 s au plus). */
+    private fun attendreSession(vue: WebView) {
+        attente?.cancel()
+        attente = portee.launch {
+            repeat(150) {
+                if (connecte || webView !== vue) { verification = false; return@launch }
+                vue.evaluateJavascript(
+                    "!!(localStorage.getItem('lc_token') || localStorage.getItem('lc_portail'))",
+                ) { r -> verification = r == "true" && !connecte }
+                delay(300)
+                if (!verification) return@launch
+            }
+            verification = false
         }
     }
 

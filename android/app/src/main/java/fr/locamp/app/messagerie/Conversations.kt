@@ -60,6 +60,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import fr.locamp.app.Pont
 import fr.locamp.app.ui.MenuCompte
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -103,6 +104,8 @@ fun MessagerieGestion() {
             val r = lireConversations(ClientApi.requete("/api/messages/conversations"))
             if (r != conversations.toList()) { conversations.clear(); conversations.addAll(r) }
             erreur = null
+        } catch (e: CancellationException) {
+            throw e                       // ecran quitte pendant le chargement : pas une panne
         } catch (e: ClientApi.HorsSession) {
         } catch (e: Exception) {
             if (conversations.isEmpty()) erreur = e.message

@@ -63,7 +63,9 @@ android {
             // Meme identifiant que l'app actuelle du Play Store (TWA) :
             // la nouvelle app la remplace par une simple mise a jour.
             applicationId = "locamp.onrender.com"
-            versionCode = 101
+            // A augmenter a chaque envoi au Play Store.
+            versionCode = 102
+            versionName = "2.3"
             // Signee avec la cle de sa propre fiche Play Store (le debug garde la cle de debug).
             signingConfigs.findByName("gestion")?.let { signingConfig = it }
             buildConfigField("String", "LOCAMP_URL", "\"https://locamp.fr/\"")
