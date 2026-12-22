@@ -12,6 +12,7 @@
 const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
 const { supabase } = require('./supabase');
+const { blocApplis } = require('./applis');
 const { sendEmail } = require('./email');
 
 const JWT_SECRET = process.env.JWT_SECRET;
@@ -81,22 +82,6 @@ function htmlLien({ prenom, intro, lien, bouton, applis = false }) {
     + `<p style="font-size:13px;color:#444">Si le bouton ne fonctionne pas, copiez ce lien dans votre navigateur :<br>`
     + `<span style="word-break:break-all">${lien}</span></p>`
     + (applis ? blocApplis() : '');
-}
-
-// Appli locataire « Mon camping » : liens des stores (surchargeables par variables d'environnement).
-const APPLI_ANDROID = process.env.APPLI_LOCATAIRE_ANDROID_URL || 'https://play.google.com/store/apps/details?id=com.locamp.portail';
-const APPLI_IOS = process.env.APPLI_LOCATAIRE_IOS_URL || '';
-function blocApplis() {
-  const btn = (url, txt) => `<a href="${url}" style="display:inline-block;margin:4px 8px 4px 0;padding:10px 16px;background:#fff;`
-    + `color:#175243;border:1.5px solid #175243;border-radius:8px;text-decoration:none;font-weight:600">${txt}</a>`;
-  const boutons = [APPLI_IOS ? btn(APPLI_IOS, 'Télécharger sur l’App Store (iPhone)') : '',
-    APPLI_ANDROID ? btn(APPLI_ANDROID, 'Télécharger sur Google Play (Android)') : ''].join('');
-  if (!boutons) return '';
-  return `<div style="margin-top:22px;padding:16px 18px;background:#EAF3EE;border-radius:10px">`
-    + `<p style="margin:0 0 6px;font-weight:700;color:#175243">📱 Installez l’application « Mon camping »</p>`
-    + `<p style="margin:0 0 10px;font-size:14px;color:#333">Recevez une notification dès qu’une facture, un message ou un document `
-    + `à signer vous attend. Connectez-vous dans l’application avec votre adresse e-mail et le mot de passe choisi ci-dessus.</p>`
-    + `<p style="margin:0">${boutons}</p></div>`;
 }
 
 // Dates de suivi (db/24) : best-effort, sans effet si la migration n'est pas passée.

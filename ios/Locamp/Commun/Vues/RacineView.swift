@@ -36,8 +36,24 @@ struct ConnexionView: View {
             WebViewHote(actif: !pont.connecte)
                 .ignoresSafeArea()
                 .onAppear { pont.definirMarges(EdgeInsets()) }
-            ConnexionNative()
+            if pont.ouverture { OuvertureVue() } else { ConnexionNative() }
         }
+    }
+}
+
+/// Au lancement : le logo, le temps de retrouver la session enregistree.
+struct OuvertureVue: View {
+    var body: some View {
+        VStack(spacing: 22) {
+            Image("LogoApp")
+                .resizable().scaledToFit()
+                .frame(width: 84, height: 84)
+                .clipShape(.rect(cornerRadius: 22, style: .continuous))
+            ProgressView()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color("Fond").ignoresSafeArea())
+        .accessibilityLabel("Ouverture de Locamp")
     }
 }
 

@@ -3,6 +3,7 @@ const bcrypt = require('bcryptjs');
 const { supabase } = require('../lib/supabase');
 const { writeAudit } = require('../lib/audit');
 const { sendEmail } = require('../lib/email');
+const { blocApplisGestion } = require('../lib/applis');
 const { auth, campingScope, requirePerm, droitsEffectifs, DROITS, DROITS_ROLE } = require('../middleware/auth');
 
 const router = express.Router();
@@ -88,7 +89,8 @@ async function inviter(req, user, prenom) {
     html: `<p>Bonjour ${esc(prenom || user.prenom || '')},</p><p>Un accès Locamp a été créé pour vous sur <b>${esc(nomCamping)}</b>.</p>`
       + `<p>Identifiant : <b>${esc(user.email)}</b><br>Mot de passe provisoire : <b>${motDePasseTemp}</b></p>`
       + `<p>Vous devrez le changer à la première connexion.</p>`
-      + (base ? `<p><a href="${base}">Se connecter</a></p>` : ''),
+      + (base ? `<p><a href="${base}">Se connecter</a></p>` : '')
+      + blocApplisGestion(),
   }).catch((e) => console.error('[admin:invite]', e.message));
   return motDePasseTemp;
 }
@@ -103,7 +105,8 @@ async function prevenirNouvelAcces(req, user) {
     subject: `Nouvel accès Locamp — ${nomCamping}`,
     html: `<p>Bonjour ${esc(user.prenom || '')},</p><p>Vous avez maintenant accès à <b>${esc(nomCamping)}</b> sur Locamp.</p>`
       + `<p>Connectez-vous avec votre adresse <b>${esc(user.email)}</b> et votre mot de passe habituel.</p>`
-      + (base ? `<p><a href="${base}">Se connecter</a></p>` : ''),
+      + (base ? `<p><a href="${base}">Se connecter</a></p>` : '')
+      + blocApplisGestion(),
   }).catch((e) => console.error('[admin:acces]', e.message));
 }
 

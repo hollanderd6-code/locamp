@@ -33,13 +33,22 @@ final class ClientAPI {
         return "debut=\(d)&fin=\(f)"
     }
 
+    /// Un chargement interrompu (session qui se precise, ecran quitte) n'est
+    /// pas une panne : URLSession le signale par URLError.cancelled, les ecrans
+    /// attendent CancellationError. Sans cette conversion, « Impossible
+    /// d'afficher cette page — annulé » apparaissait au lancement.
+    private static func executer(_ r: URLRequest) async throws -> (Data, URLResponse) {
+        do { return try await URLSession.shared.data(for: r) }
+        catch let e as URLError where e.code == .cancelled { throw CancellationError() }
+    }
+
     /// Donnees brutes (PDF genere a la volee).
     func donnees(_ chemin: String) async throws -> Data {
         guard let id = identifiants, let url = URL(string: chemin, relativeTo: id.base) else { throw Erreur.horsSession }
         var r = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60)
         r.setValue("Bearer \(id.jeton)", forHTTPHeaderField: "Authorization")
         if let c = id.camping { r.setValue(c, forHTTPHeaderField: "x-camping-id") }
-        let (data, rep) = try await URLSession.shared.data(for: r)
+        let (data, rep) = try await Self.executer(r)
         let code = (rep as? HTTPURLResponse)?.statusCode ?? 0
         if code == 401 { Pont.partage.sessionExpiree(); throw Erreur.sessionExpiree }
         guard (200..<300).contains(code) else { throw Erreur.serveur("Erreur serveur (\(code)).") }
@@ -89,7 +98,7 @@ final class ClientAPI {
             r.httpBody = try JSONSerialization.data(withJSONObject: corps)
             r.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
-        let (data, reponse) = try await URLSession.shared.data(for: r)
+        let (data, reponse) = try await Self.executer(r)
         let code = (reponse as? HTTPURLResponse)?.statusCode ?? 0
         if code == 401 {
             Pont.partage.sessionExpiree()

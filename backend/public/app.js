@@ -9303,7 +9303,7 @@ window.formInviterSalarie = async () => {
   const actifs = residents.filter((r) => r.actif !== false).sort((a, b) => (a.nom || '').localeCompare(b.nom || '', 'fr'));
   openDrawer(`
     <h2>Inviter un salarié</h2>
-    <p class="muted" style="margin-top:4px">Il recevra par e-mail un mot de passe provisoire, à changer à la première connexion. Rien n’est envoyé avant que vous cliquiez sur « Envoyer l’invitation ».</p>
+    <p class="muted" style="margin-top:4px">Il recevra par e-mail un mot de passe provisoire, à changer à la première connexion. Il se connecte sur l’appli Locamp Gestion (pas Locamp Locataire) ou sur le site. Rien n’est envoyé avant que vous cliquiez sur « Envoyer l’invitation ».</p>
     <form id="f-invsal" class="form-grid" style="margin-top:14px">
       <div class="full eq-modes">
         <label class="eq-mode"><input type="radio" name="qui" value="nouveau" checked><span>Une nouvelle personne</span></label>

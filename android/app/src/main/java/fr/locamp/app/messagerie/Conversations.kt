@@ -78,7 +78,7 @@ data class ConversationOuverte(val residentId: String, val nom: String)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MessagerieGestion(retourPlus: () -> Unit) {
+fun MessagerieGestion() {
     var ouverte by remember { mutableStateOf<ConversationOuverte?>(null) }
     val o = ouverte
     if (o != null) {
@@ -86,7 +86,6 @@ fun MessagerieGestion(retourPlus: () -> Unit) {
         ConversationGestion(o, retour = { ouverte = null })
         return
     }
-    BackHandler { retourPlus() }
 
     val conversations = remember { mutableStateListOf<Conversation>() }
     var chargement by remember { mutableStateOf(true) }
@@ -129,9 +128,6 @@ fun MessagerieGestion(retourPlus: () -> Unit) {
                             modifier = Modifier.fillMaxWidth().padding(end = 8.dp),
                         )
                     } else Text("Messagerie")
-                },
-                navigationIcon = {
-                    IconButton(onClick = retourPlus) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Retour") }
                 },
                 actions = {
                     IconButton(onClick = { enRecherche = !enRecherche; if (!enRecherche) recherche = "" }) {

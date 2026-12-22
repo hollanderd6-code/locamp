@@ -85,11 +85,17 @@ html.natif .drawer-panel::before{content:"";position:absolute;top:8px;left:50%;t
   width:36px;height:5px;border-radius:99px;background:rgba(60,60,67,.3)}
 /* croix : bouton rond translucide, comme les feuilles iOS */
 html.natif .drawer-close{
-  position:absolute;top:14px;right:16px;width:32px;height:32px;border-radius:50%;
+  /* iPhone Duo : l'heure et la batterie occupent le bord droit ; la croix se
+     range a cote, comme le contenu, sinon elle est dessous et intouchable. */
+  position:absolute;top:14px;right:calc(var(--natif-droite) + 16px);width:32px;height:32px;border-radius:50%;
   display:flex;align-items:center;justify-content:center;
   background:rgba(120,120,128,.16)!important;color:rgba(60,60,67,.75)!important;
   font-size:22px;line-height:1;border:none;transform:none!important;
 }
+/* Memes bords pour les autres fenetres web (notifications, apercu de document). */
+html.natif #notif-overlay{padding-left:calc(var(--natif-gauche) + 14px)!important;padding-right:calc(var(--natif-droite) + 14px)!important;
+  padding-top:calc(env(safe-area-inset-top) + 24px)!important}
+html.natif .apercu-bar{padding-left:calc(var(--natif-gauche) + 14px);padding-right:calc(var(--natif-droite) + 14px)}
 html.natif .drawer h2{font-size:22px;letter-spacing:-.02em;padding-right:44px;margin-top:0}
 @media (min-width:880px){
   /* iPad : feuille centree, comme une feuille de formulaire */
