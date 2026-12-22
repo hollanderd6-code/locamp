@@ -21,6 +21,9 @@ final class Pont: NSObject {
     /// Vrai tant que la page charge (roue d'attente).
     private(set) var chargement = true
     private(set) var connecte = false
+    /// Au lancement, tant qu'on ne sait pas si une session est enregistree :
+    /// ecran d'ouverture, au lieu du formulaire de connexion une seconde.
+    private(set) var ouverture = true
     private(set) var etat: EtatWeb?
     private(set) var superposition = false
 
@@ -45,6 +48,7 @@ final class Pont: NSObject {
     @ObservationIgnored private var margesUIKit = UIEdgeInsets.zero
     @ObservationIgnored private var jetonPush: String?
     @ObservationIgnored private var accueilAuDemarrage = true
+    @ObservationIgnored private var attente: Task<Void, Never>?
 
     @ObservationIgnored let adresse: URL = {
         let brut = Bundle.main.object(forInfoDictionaryKey: "LocampURL") as? String
@@ -121,10 +125,11 @@ final class Pont: NSObject {
         let url = adresse
         WKContentRuleListStore.default().compileContentRuleList(
             forIdentifier: "locamp-polices", encodedContentRuleList: regles
-        ) { liste, _ in
+        ) { [weak self] liste, _ in
             DispatchQueue.main.async {
                 if let liste { wv.configuration.userContentController.add(liste) }
                 wv.load(URLRequest(url: url))
+                self?.attendreSession()
             }
         }
         return wv
@@ -242,6 +247,26 @@ final class Pont: NSObject {
         webView.evaluateJavaScript(js, completionHandler: nil)
     }
 
+    /// Le site s'annonce « deconnecte » le temps de verifier la session
+    /// enregistree. S'il n'y en a pas (ou plus), on montre la connexion.
+    private func attendreSession() {
+        guard attente == nil else { return }
+        attente = Task { [weak self] in
+            for _ in 0..<150 {                            // 45 s : le serveur peut se reveiller
+                guard let self, self.ouverture, !self.connecte else { return }
+                let jeton = try? await self.webView.evaluateJavaScript("localStorage.getItem('lc_token') || ''") as? String
+                if let jeton, jeton.isEmpty { break }
+                try? await Task.sleep(for: .milliseconds(300))
+            }
+            self?.finirOuverture()
+        }
+    }
+
+    private func finirOuverture() {
+        guard ouverture, !connecte else { return }
+        withAnimation(.smooth) { ouverture = false }
+    }
+
     // MARK: - Onglets <-> adresses du site
 
     /// L'utilisateur a touche un onglet natif.
@@ -329,6 +354,10 @@ extension Pont: WKScriptMessageHandler {
 
         case "session":
             let c = corps["connecte"] as? Bool ?? false
+            // Apres une deconnexion, c'est le formulaire qu'il faut montrer. A la
+            // connexion, on garde l'ecran d'ouverture : sinon le formulaire
+            // transparait pendant le fondu.
+            if connecte && !c { ouverture = false }
             withAnimation(.smooth) { connecte = c }
             if !c { etat = nil; memoire = [:]; cheminPlus = []; onglet = .premier; accueilAuDemarrage = true; UNUserNotificationCenter.current().setBadgeCount(0) }
 
@@ -440,6 +469,7 @@ extension Pont: WKNavigationDelegate {
         chargement = false
         let e = error as NSError
         guard e.code != NSURLErrorCancelled else { return }
+        finirOuverture()
         afficherToast("Connexion impossible. Tirez pour réessayer.", erreur: true)
     }
 }

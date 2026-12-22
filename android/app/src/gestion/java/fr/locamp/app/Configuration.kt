@@ -15,7 +15,6 @@ import androidx.compose.material.icons.outlined.ShoppingCart
 import androidx.compose.material.icons.automirrored.outlined.Chat
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Description
-import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material.icons.outlined.People
 
 /** Ce qui distingue l'app Gestion de l'app Locataire. Le reste du code est commun. */
@@ -48,15 +47,16 @@ object Configuration {
     /** Les huit entrees du menu web : quatre onglets, les autres sous « Plus ». */
     private val ongletsGestion = listOf(
         Onglet("accueil", "Accueil", Icons.Outlined.Dashboard, Icons.Filled.Dashboard, listOf("dashboard")),
-        Onglet("carte", "Carte", Icons.Outlined.Map, Icons.Filled.Map, listOf("carte")),
         Onglet("residents", "Résidents", Icons.Outlined.People, Icons.Filled.People, listOf("residents")),
         Onglet("factures", "Facturation", Icons.Outlined.Description, Icons.Filled.Description, listOf("factures"),
             badge = { it.factures }),
+        // Cinq onglets au plus, « Plus » compris : la Carte est sous « Plus ».
+        Onglet("messagerie", "Messagerie", Icons.AutoMirrored.Outlined.Chat, Icons.AutoMirrored.Filled.Chat,
+            listOf("messagerie"), badge = { it.messagerie }, natif = EcranNatif.MessagerieGestion),
     )
 
     private val ecransGestion = listOf(
-        EcranPlus("messagerie", "Messagerie", Icons.AutoMirrored.Filled.Chat, badge = { it.messagerie },
-            natif = EcranNatif.MessagerieGestion),
+        EcranPlus("carte", "Carte", Icons.Filled.Map),
         EcranPlus("compteurs", "Compteurs", Icons.Filled.Speed),
         EcranPlus("compta", "Comptabilité", Icons.Filled.BarChart),
         EcranPlus("parametres", "Réglages", Icons.Filled.Settings),

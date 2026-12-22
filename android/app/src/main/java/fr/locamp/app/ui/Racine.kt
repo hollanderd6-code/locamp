@@ -190,7 +190,7 @@ fun Racine(webView: WebView) {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
                     when {
                         plusRacine -> EcranPlusRacine()
-                        natif == EcranNatif.MessagerieGestion -> MessagerieGestion(retourPlus = { Pont.ouvrirPlus(null) })
+                        natif == EcranNatif.MessagerieGestion -> MessagerieGestion()
                         natif == EcranNatif.MessagerieLocataire -> MessagerieLocataire()
                     }
                 }

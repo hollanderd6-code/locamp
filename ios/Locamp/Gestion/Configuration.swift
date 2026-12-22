@@ -31,17 +31,18 @@ enum Configuration {
         // plan de la carte reste sur le site.
         OngletApp(id: "accueil", titre: "Accueil", symbole: "square.grid.2x2", groupes: ["dashboard"],
                   natif: .accueilGestion),
-        OngletApp(id: "carte", titre: "Carte", symbole: "map", groupes: ["carte"],
-                  natif: .carteGestion),
         OngletApp(id: "residents", titre: "Résidents", symbole: "person.2", groupes: ["residents"],
                   natif: .residentsGestion),
         OngletApp(id: "factures", titre: "Facturation", symbole: "doc.text", groupes: ["factures"], badge: \.factures,
                   natif: .facturationGestion),
+        // iPhone : cinq onglets au plus, « Plus » compris. La Carte est sous
+        // « Plus », et s'ouvre aussi en touchant « Occupation » a l'accueil.
+        OngletApp(id: "messagerie", titre: "Messagerie", symbole: "bubble.left.and.bubble.right",
+                  groupes: ["messagerie"], badge: \.messagerie, natif: .messagerieGestion),
     ]
 
     static let ecransGestion: [EcranPlus] = [
-        EcranPlus(id: "messagerie", titre: "Messagerie", symbole: "bubble.left.and.bubble.right", badge: \.messagerie,
-                   natif: .messagerieGestion),
+        EcranPlus(id: "carte", titre: "Carte", symbole: "map", natif: .carteGestion),
         EcranPlus(id: "compteurs", titre: "Compteurs", symbole: "gauge.with.dots.needle.33percent",
                   natif: .compteursGestion),
         EcranPlus(id: "compta", titre: "Comptabilité", symbole: "chart.bar.xaxis",

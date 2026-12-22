@@ -59,7 +59,7 @@ ajoute un fichier Swift, relancer `xcodegen generate`.
 
 | Élément du site | Dans l'app iOS |
 |---|---|
-| Menu latéral (8 entrées) | Barre d'onglets Liquid Glass : Accueil, Carte, Résidents, Facturation, Plus (Messagerie, Compteurs, Comptabilité, Réglages). Barre latérale sur iPad. |
+| Menu latéral (8 entrées) | Barre d'onglets Liquid Glass : Accueil, Résidents, Facturation, Messagerie, Plus (Carte, Compteurs, Comptabilité, Réglages). Barre latérale sur iPad. |
 | Onglets en tête de page (`.sous-nav`) | Contrôle segmenté sur verre |
 | Titre `h1` de la page | Titre de la barre de navigation |
 | Boutons de `.page-head` | Bouton principal `glassProminent` + menu « … » |

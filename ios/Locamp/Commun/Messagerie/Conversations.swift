@@ -28,6 +28,8 @@ final class ConversationsModele {
             let r = try await ClientAPI.partage.requete("/api/messages/conversations", as: ReponseConversations.self)
             if r.conversations != conversations { withAnimation(.smooth) { conversations = r.conversations } }
             erreur = nil
+        } catch is CancellationError {
+            return
         } catch ClientAPI.Erreur.horsSession {
         } catch {
             if conversations.isEmpty { erreur = error.localizedDescription }

@@ -35,7 +35,7 @@ struct AccueilGestionView: View {
                     indicateurs(d)
                     actions
                     if d.messagesNonLus > 0 {
-                        Button { pont.onglet = .plus; pont.cheminPlus = Configuration.ecransPlus.filter { $0.id == "messagerie" } } label: {
+                        Button { pont.naviguer("messagerie") } label: {
                             Label("\(d.messagesNonLus) message\(d.messagesNonLus > 1 ? "s" : "") de résidents non lu\(d.messagesNonLus > 1 ? "s" : "")",
                                   systemImage: "bubble.left.and.bubble.right.fill")
                                 .font(.subheadline.weight(.semibold))
@@ -78,7 +78,7 @@ struct AccueilGestionView: View {
             Indicateur(titre: "Occupation", valeur: "\(o.occupes)", suffixe: "/ \(o.total)",
                        detail: "\(o.taux) % · \(o.libres) libre\(o.libres > 1 ? "s" : "")",
                        progression: o.total > 0 ? Double(o.occupes) / Double(o.total) : nil, symbole: "map") {
-                pont.onglet = Configuration.onglets.first(where: { $0.id == "carte" }) ?? pont.onglet
+                pont.naviguer("carte")
             }
             Indicateur(titre: "Encaissé sur l'exercice", valeur: d.tdb.encaisse > 0 ? Fmt.eurosCourts(d.tdb.encaisse) : "—",
                        detail: d.tdb.ca_mois.valeur > 0 ? "facturé : \(Fmt.eurosCourts(d.tdb.ca_mois.valeur))" : "rien de facturé sur la période",
