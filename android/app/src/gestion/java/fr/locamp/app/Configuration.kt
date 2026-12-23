@@ -77,6 +77,7 @@ object Configuration {
         type == "message_equipe" -> "mes-messages"
         type == "message_salarie" -> "equipe-messages"
         type == "stock_bas" -> "stock"
+        type == "vente_equipe" -> "equipe"
         type == "relance" || type == "paiement_recu" -> "impayes"
         entite == "facture" -> "factures"
         else -> null

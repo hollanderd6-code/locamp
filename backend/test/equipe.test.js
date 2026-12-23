@@ -36,13 +36,14 @@ const STORE = () => ({
 async function monter(store, uid) {
   const poser = (rel, exports) => { const p = require.resolve(rel); require.cache[p] = { id: p, filename: p, loaded: true, exports }; };
   const appels = [];
+  const notifs = [];
   const mock = makeSupabaseMock(store);
   const base = mock.from;
   mock.from = (t) => { const q = base(t); q.insert = () => ({ then: (r) => Promise.resolve({ error: null }).then(r) }); return q; };
-  mock.rpc = (fn, args) => { appels.push({ fn, args }); return Promise.resolve({ data: { id: 'nouvelle', ...args }, error: null }); };
+  mock.rpc = (fn, args) => { appels.push({ fn, args }); return Promise.resolve({ data: { id: 'nouvelle', quantite: args.p_quantite, montant: 32.5 * args.p_quantite, produit_nom: 'Butane', mode_paiement: args.p_mode, ...args }, error: null }); };
   poser('../lib/supabase', { supabase: mock });
   poser('../lib/audit', { writeAudit: async () => {} });
-  poser('../lib/notifications', { creerNotifsStaff: async () => ({}) });
+  poser('../lib/notifications', { creerNotifsStaff: async (c, n) => { notifs.push({ c, ...n }); return {}; } });
   // Le vrai middleware : c'est lui qui ferme l'API au salarié.
   poser('../middleware/auth', (() => {
     delete require.cache[require.resolve('../middleware/auth')];
@@ -61,7 +62,7 @@ async function monter(store, uid) {
       body: corps ? JSON.stringify(corps) : undefined });
     return { status: r.status, json: await r.json() };
   };
-  return { appel, appels, fermer: () => srv.close() };
+  return { appel, appels, notifs, fermer: () => srv.close() };
 }
 
 test('ÉQUIPE — liste des adresses ouvertes au salarié', () => {
@@ -195,4 +196,24 @@ test('ÉQUIPE — paiement plus tard : dû sans limite de date, compté le jour 
     r = await appel('/api/equipe/ventes');
     assert.equal(r.json.totaux.par_mode.especes, 105, 'comptée une seule fois sur toute la période');
   } finally { fermer(); }
+});
+
+test('ÉQUIPE — la gestion est prévenue des ventes des salariés, pas des siennes', async () => {
+  const marie = await monter(STORE(), 'marie');
+  try {
+    const r = await marie.appel('/api/equipe/ventes', 'POST', { produit_id: 'gaz', quantite: 2, mode_paiement: 'plus_tard', resident_id: 'r1' });
+    assert.equal(r.status, 201);
+    assert.equal(marie.notifs.length, 1);
+    const n = marie.notifs[0];
+    assert.equal(n.c, C); assert.equal(n.perm, 'equipe'); assert.equal(n.lien, '#/equipe');
+    assert.equal(n.titre, 'Vente de Marie Martin : 2 × Butane');
+    assert.match(n.corps, /^65,00\s€ · à payer plus tard · Anne Leroy$/);
+    await marie.appel('/api/equipe/ventes', 'POST', { produit_id: 'gaz', quantite: 0, mode_paiement: 'especes', client: 'X' });
+    assert.equal(marie.notifs.length, 1, 'une vente refusée ne prévient personne');
+  } finally { marie.fermer(); }
+  const gerant = await monter(STORE(), 'gerant');
+  try {
+    assert.equal((await gerant.appel('/api/equipe/ventes', 'POST', { produit_id: 'gaz', quantite: 1, mode_paiement: 'especes', client: 'X' })).status, 201);
+    assert.equal(gerant.notifs.length, 0);
+  } finally { gerant.fermer(); }
 });

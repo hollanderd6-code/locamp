@@ -22,6 +22,7 @@ router.use(auth, campingScope);
 
 const MODES_RECUS = ['especes', 'carte', 'cheque', 'autre'];
 const MODES = [...MODES_RECUS, 'plus_tard'];   // plus_tard : db/28
+const LIBELLES_MODES = { especes: 'espèces', carte: 'carte', cheque: 'chèque', autre: 'autre paiement', plus_tard: 'à payer plus tard' };
 const r2 = (n) => Math.round(Number(n || 0) * 100) / 100;
 
 const estSalarie = (req) => req.activeRole === 'salarie';
@@ -308,6 +309,23 @@ router.post('/ventes', gestionOuSalarie, async (req, res) => {
   if (error) return erreurSql(res, error, 'vente');
   const vente = Array.isArray(data) ? data[0] : data;
   await writeAudit(req, { action: 'create', entite: 'equipe_ventes', entite_id: vente?.id, apres: vente });
+
+  // Vente d'un salarié : la gestion est prévenue (best-effort).
+  if (estSalarie(req) && vente) {
+    try {
+      const noms = await nomsUtilisateurs([req.user.uid]);
+      let acheteur = client;
+      if (residentId) {
+        const { data: r } = await supabase.from('residents').select('nom,prenom').eq('id', residentId).maybeSingle();
+        acheteur = r ? `${r.prenom || ''} ${r.nom || ''}`.trim() : null;
+      }
+      const montant = Number(vente.montant).toLocaleString('fr-FR', { style: 'currency', currency: 'EUR' });
+      creerNotifsStaff(req.activeCampingId, { type: 'vente_equipe',
+        titre: `Vente de ${noms[req.user.uid] || 'un salarié'} : ${vente.quantite} × ${vente.produit_nom}`,
+        corps: [montant, LIBELLES_MODES[vente.mode_paiement], acheteur].filter(Boolean).join(' · '),
+        entite: 'equipe_vente', entite_id: vente.id, lien: '#/equipe', perm: 'equipe' });
+    } catch { /* notification facultative */ }
+  }
 
   // Stock bas : la gestion est prévenue (best-effort).
   try {
