@@ -8927,7 +8927,7 @@ window.modifierEmplacement = async (id) => {
      « Messages ». Le serveur lui ferme tout le reste de l'API.
    Une vente est un cahier de suivi : ni facture, ni encaissement. */
 
-const EQ_MODES = { especes: 'Espèces', carte: 'Carte', cheque: 'Chèque', autre: 'Autre' };
+const EQ_MODES = { especes: 'Espèces', carte: 'Carte', cheque: 'Chèque', autre: 'Autre', plus_tard: 'Paiement plus tard' };
 // Déclarations de fonction (hissées) : route() les appelle et ce bloc est
 // en fin de fichier.
 function ecranSalarie(nom) { return nom === 'caisse' || nom === 'mes-messages'; }
@@ -8962,26 +8962,30 @@ function eqMigrationAbsente(e) {
 }
 
 /* ---------- Salarié : enregistrer une vente ---------- */
-let CAISSE = { produits: [], clients: [], sel: null, qte: 1, mode: 'especes', client: '' };
+let CAISSE = { produits: [], clients: [], sel: null, qte: 1, mode: 'especes', client: null };
 
 async function vueCaisse() {
-  let produits, clients, ventes, totaux;
+  let produits, clients, ventes, totaux, aEncaisser;
   try {
-    [{ produits }, { clients }, { ventes, totaux }] = await Promise.all([
+    [{ produits }, { clients }, { ventes, totaux, a_encaisser: aEncaisser = [], plus_tard_possible: CAISSE.plusTard }] = await Promise.all([
       api('/api/equipe/produits'), api('/api/equipe/clients'),
       api(`/api/equipe/ventes?du=${eqJour()}&au=${eqJour()}`),
     ]);
   } catch (e) { eqMigrationAbsente(e); return; }
-  CAISSE.produits = produits; CAISSE.clients = clients;
+  CAISSE.produits = produits; CAISSE.client = null;
+  CAISSE.clients = clients.slice().sort((a, b) => (!a.emplacement - !b.emplacement)
+    || String(a.emplacement || '').localeCompare(String(b.emplacement || ''), 'fr', { numeric: true }) || a.nom.localeCompare(b.nom, 'fr'));
   if (CAISSE.sel && !produits.some((p) => p.id === CAISSE.sel)) CAISSE.sel = null;
   const mesVentes = estModeSalarie() ? ventes : ventes.filter((v) => v.vendeur_id === USER.id);
   const actives = mesVentes.filter((v) => !v.annulee_at);
   const total = actives.reduce((s, v) => s + Number(v.montant), 0);
-  const especes = actives.filter((v) => v.mode_paiement === 'especes').reduce((s, v) => s + Number(v.montant), 0);
+  // Espèces reçues aujourd'hui par moi, y compris pour une vente d'un autre jour.
+  const especes = totaux.par_vendeur?.[USER.id]?.especes || 0;
+  const mesDues = estModeSalarie() ? aEncaisser : aEncaisser.filter((v) => v.vendeur_id === USER.id);
 
   $('#main').innerHTML = `
     <div class="page-head"><div><h1>Ventes</h1>
-      <div class="muted" style="font-size:13.5px;margin-top:4px">Choisissez le produit, la quantité et le paiement. Le prix est fixé par le camping.</div></div></div>
+      <div class="muted" style="font-size:13.5px;margin-top:4px">Choisissez le produit, la quantité, le paiement et l’acheteur. Le prix est fixé par le camping.</div></div></div>
     ${produits.length ? `<div class="eq-produits">${produits.map((p) => {
       const epuise = p.stock_suivi && p.stock <= 0;
       const bas = p.stock_suivi && !epuise && p.stock <= p.seuil_alerte;
@@ -8993,6 +8997,7 @@ async function vueCaisse() {
       </button>`;
     }).join('')}</div>` : '<div class="card"><p class="muted">Aucun produit à vendre pour le moment : le camping doit d’abord créer ses produits.</p></div>'}
     <div id="caisse-form"></div>
+    ${eqCarteDues(mesDues, { vendeur: false })}
     <div class="card" style="margin-top:18px">
       <h2>Mes ventes aujourd’hui</h2>
       <div class="muted" style="margin:-6px 0 10px">${actives.length} vente${actives.length > 1 ? 's' : ''} · ${eur(total)}${especes ? ` · dont ${eur(especes)} en espèces à remettre` : ''}</div>
@@ -9026,16 +9031,51 @@ function caisseForm() {
         ${p.stock_suivi ? `<span class="muted">${p.stock} en stock</span>` : ''}
       </div>
       <div class="eq-ligne"><span class="eq-lib">Paiement</span>
-        <div class="eq-modes">${Object.entries(EQ_MODES).map(([k, l]) => `
+        <div class="eq-modes">${Object.entries(EQ_MODES).filter(([k]) => k !== 'plus_tard' || CAISSE.plusTard).map(([k, l]) => `
           <label class="eq-mode"><input type="radio" name="mode" value="${k}" ${CAISSE.mode === k ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div>
       </div>
-      <div class="eq-ligne"><span class="eq-lib">Acheteur</span>
-        <input name="client" list="caisse-clients" placeholder="Locataire ou nom (facultatif)" autocomplete="off" style="flex:1;min-width:0">
-        <datalist id="caisse-clients">${CAISSE.clients.map((c) => `<option value="${esc(c.nom)}${c.emplacement ? ' — ' + esc(c.emplacement) : ''}">`).join('')}</datalist>
-      </div>
+      <div class="eq-ligne"><span class="eq-lib">Acheteur *</span><div class="eq-acheteur" id="caisse-acheteur"></div></div>
       <div class="eq-ligne"><span class="eq-lib">Note</span><input name="note" placeholder="Facultatif" style="flex:1;min-width:0"></div>
       <button class="btn btn-primary btn-block" id="caisse-ok">Enregistrer la vente · <span id="caisse-total">${eur(p.prix_ttc * CAISSE.qte)}</span></button>
     </form>`;
+  caisseAcheteur();
+}
+
+/* Acheteur obligatoire : un locataire trouvé par son nom ou sa parcelle, ou,
+   si la personne n'est pas locataire, le nom tapé. */
+function caisseAcheteur(ouvrir = false) {
+  const box = $('#caisse-acheteur');
+  if (!box) return;
+  const c = CAISSE.client;
+  if (c) {
+    box.innerHTML = `<div class="eq-choisi"><span>${c.emplacement ? `<strong>${esc(c.emplacement)}</strong> · ` : ''}${esc(c.nom)}${c.id ? '' : ' <span class="muted">(pas locataire)</span>'}</span>
+      <button type="button" class="btn btn-ghost btn-sm">Changer</button></div>`;
+    box.querySelector('button').addEventListener('click', () => { CAISSE.client = null; caisseAcheteur(true); });
+    return;
+  }
+  box.innerHTML = `<input type="search" id="caisse-cherche" placeholder="Nom ou n° de parcelle" autocomplete="off" aria-label="Acheteur : nom ou numéro de parcelle">
+    <div class="eq-trouves" id="caisse-trouves" hidden></div>`;
+  const champ = $('#caisse-cherche'); const liste = $('#caisse-trouves');
+  const plat = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+  let choix = [];
+  const chercher = () => {
+    const q = plat(champ.value);
+    // La parcelle exacte d'abord : « 12 » propose la 12 avant la 112.
+    const rang = (x) => { const e = plat(x.emplacement); return e === q ? 0 : e.startsWith(q) ? 1 : 2; };
+    choix = q ? CAISSE.clients.filter((x) => plat(`${x.emplacement || ''} ${x.nom}`).includes(q))
+      .sort((a, b) => rang(a) - rang(b)).slice(0, 8) : [];
+    if (q && !choix.length && /[a-z]/.test(q)) choix = [{ id: null, nom: champ.value.trim().slice(0, 120), emplacement: null }];
+    liste.hidden = !q;
+    liste.innerHTML = choix.length ? choix.map((x, i) => `<button type="button" data-i="${i}">${x.id
+      ? `<strong>${esc(x.emplacement || '—')}</strong><span>${esc(x.nom)}</span>`
+      : `<span>Pas locataire : vendre à « ${esc(x.nom)} »</span>`}</button>`).join('')
+      : '<p class="muted">Aucun locataire trouvé.</p>';
+  };
+  const prendre = (x) => { if (x) { CAISSE.client = x; caisseAcheteur(); } };
+  champ.addEventListener('input', chercher);
+  champ.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); prendre(choix[0]); } });
+  liste.addEventListener('click', (e) => { const b = e.target.closest('[data-i]'); if (b) prendre(choix[Number(b.dataset.i)]); });
+  if (ouvrir) champ.focus();
 }
 
 window.caisseQte = (d) => {
@@ -9052,17 +9092,17 @@ window.caisseValider = async function () {
   const p = CAISSE.produits.find((x) => x.id === CAISSE.sel);
   if (!p) return;
   const f = new FormData(form);
-  const saisi = String(f.get('client') || '').trim();
-  // Un locataire choisi dans la liste est rattaché à sa fiche ; sinon, le nom tapé est gardé tel quel.
-  const c = CAISSE.clients.find((x) => `${x.nom}${x.emplacement ? ' — ' + x.emplacement : ''}` === saisi);
   CAISSE.mode = f.get('mode') || 'especes';
+  const c = CAISSE.client;
+  if (!c) { toast('Choisissez l’acheteur : tapez son nom ou sa parcelle, puis touchez-le dans la liste.', true); $('#caisse-cherche')?.focus(); return; }
   const btn = $('#caisse-ok'); if (btn) btn.disabled = true;
   try {
     await api('/api/equipe/ventes', { method: 'POST', body: {
       produit_id: p.id, quantite: CAISSE.qte, mode_paiement: CAISSE.mode,
-      resident_id: c ? c.id : null, client: c ? null : (saisi || null), note: f.get('note') || null,
+      resident_id: c.id, client: c.id ? null : c.nom, note: f.get('note') || null,
     } });
-    toast(`Vente enregistrée : ${CAISSE.qte} × ${p.nom}`);
+    toast(`Vente enregistrée : ${CAISSE.qte} × ${p.nom}${CAISSE.mode === 'plus_tard' ? ' — à encaisser plus tard' : ''}`);
+    if (CAISSE.mode === 'plus_tard') CAISSE.mode = 'especes';   // jamais repris par erreur à la vente suivante
     CAISSE.sel = null; CAISSE.qte = 1;
     route();
   } catch (e) { toast(e.message, true); if (btn) btn.disabled = false; }
@@ -9075,6 +9115,37 @@ window.annulerVenteEquipe = async (id, libelle) => {
   catch (e) { toast(e.message, true); }
 };
 
+/* Ventes « paiement plus tard » pas encore réglées, les plus anciennes d'abord. */
+function eqCarteDues(dues, { vendeur = true } = {}) {
+  if (!dues.length) return '';
+  const total = dues.reduce((s, v) => s + Number(v.montant), 0);
+  return `<div class="card" style="margin-top:18px"><h2>Paiements à recevoir</h2>
+    <div class="muted" style="margin:-6px 0 6px">${dues.length} vente${dues.length > 1 ? 's' : ''} · ${eur(total)}</div>
+    ${dues.map((v) => `<div class="eq-due"><div><strong>${esc(v.resident_nom || v.client || 'Acheteur non précisé')}</strong>
+      <div class="muted">${v.quantite} × ${esc(v.produit_nom)} · ${eqHeure(v.created_at)}${vendeur ? ` · par ${esc(v.vendeur_nom)}` : ''}</div>${v.note ? `<div class="muted">${esc(v.note)}</div>` : ''}</div>
+      <div class="eq-due-fin"><strong>${eur(v.montant)}</strong>
+        <button class="btn btn-primary btn-sm" data-act="encaisserVenteEquipe" data-a1="${v.id}" data-a2="${esc(`${v.resident_nom || v.client || ''} — ${v.quantite} × ${v.produit_nom} — ${eur(v.montant)}`)}">Encaisser</button></div></div>`).join('')}
+  </div>`;
+}
+
+window.encaisserVenteEquipe = (id, libelle) => {
+  openDrawer(`<h2>Encaisser la vente</h2>
+    <p style="margin:4px 0 16px">${esc(libelle)}</p>
+    <form id="f-eqpaye">
+      <div class="eq-modes">${Object.entries(EQ_MODES).filter(([k]) => k !== 'plus_tard').map(([k, l], i) => `
+        <label class="eq-mode"><input type="radio" name="mode" value="${k}" ${i ? '' : 'checked'}><span>${l}</span></label>`).join('')}</div>
+      <button class="btn btn-primary btn-block" style="margin-top:18px">Paiement reçu</button>
+    </form>`);
+  $('#f-eqpaye').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = e.target.querySelector('button'); btn.disabled = true;
+    try {
+      await api(`/api/equipe/ventes/${id}/encaisser`, { method: 'POST', body: { mode_paiement: new FormData(e.target).get('mode') } });
+      closeDrawer(); toast('Paiement enregistré'); route();
+    } catch (err) { toast(err.message, true); btn.disabled = false; }
+  });
+};
+
 function eqTableVentes(ventes, { vendeur = true } = {}) {
   if (!ventes.length) return '<p class="muted">Aucune vente.</p>';
   return `<div style="overflow-x:auto"><table class="eq-table"><thead><tr><th>Date</th>${vendeur ? '<th>Salarié</th>' : ''}
@@ -9083,7 +9154,7 @@ function eqTableVentes(ventes, { vendeur = true } = {}) {
       <td>${eqHeure(v.created_at)}</td>${vendeur ? `<td>${esc(v.vendeur_nom)}</td>` : ''}
       <td>${esc(v.produit_nom)}${v.note ? `<div class="muted" style="font-size:12px">${esc(v.note)}</div>` : ''}</td>
       <td class="right">${v.quantite}</td><td class="right">${eur(v.montant)}</td>
-      <td>${EQ_MODES[v.mode_paiement] || esc(v.mode_paiement)}</td>
+      <td>${v.mode_paiement === 'plus_tard' ? '<span class="eq-stock-bas">À payer</span>' : EQ_MODES[v.mode_paiement] || esc(v.mode_paiement)}${v.payee_at ? `<div class="muted" style="font-size:12px">payé le ${eqHeure(v.payee_at)}</div>` : ''}</td>
       <td>${esc(v.resident_nom || v.client || '—')}</td>
       <td class="right">${v.annulee_at
         ? `<span class="etiq" title="Annulée par ${esc(v.annulee_par_nom || '')} le ${eqHeure(v.annulee_at)}">annulée</span>`
@@ -9141,11 +9212,11 @@ function eqPeriode() {
 }
 
 async function vueEquipe() {
-  let ventes, totaux, salaries, produits;
+  let ventes, totaux, salaries, produits, aEncaisser;
   const p = eqPeriode();
   const qs = new URLSearchParams({ ...p, ...(EQ_F.vendeur ? { vendeur_id: EQ_F.vendeur } : {}), ...(EQ_F.produit ? { produit_id: EQ_F.produit } : {}) });
   try {
-    [{ ventes, totaux }, { salaries }, { produits }] = await Promise.all([
+    [{ ventes, totaux, a_encaisser: aEncaisser = [] }, { salaries }, { produits }] = await Promise.all([
       api('/api/equipe/ventes?' + qs), api('/api/equipe/salaries'), api('/api/equipe/produits?inclure_inactifs=1'),
     ]);
   } catch (e) { eqMigrationAbsente(e); return; }
@@ -9166,7 +9237,9 @@ async function vueEquipe() {
       <div class="kpi"><div class="v">${eur(totaux.montant)}</div><div class="l">vendu (${totaux.quantite} article${totaux.quantite > 1 ? 's' : ''})</div></div>
       <div class="kpi"><div class="v">${eur(especes)}</div><div class="l">en espèces, à récupérer</div></div>
       <div class="kpi"><div class="v">${eur((totaux.par_mode.carte || 0) + (totaux.par_mode.cheque || 0) + (totaux.par_mode.autre || 0))}</div><div class="l">carte, chèque et autre</div></div>
+      ${aEncaisser.length ? `<div class="kpi"><div class="v">${eur(totaux.a_encaisser)}</div><div class="l">paiements à recevoir (toutes dates)</div></div>` : ''}
     </div>
+    ${aEncaisser.length ? `<div style="margin-bottom:16px">${eqCarteDues(aEncaisser)}</div>` : ''}
     ${vendeurs.length ? `<div class="card" style="margin-bottom:16px"><h2>Par salarié</h2>
       <table class="eq-table"><thead><tr><th>Salarié</th><th class="right">Articles</th><th class="right">Total</th><th class="right">Dont espèces</th></tr></thead><tbody>
       ${vendeurs.map((v) => `<tr><td>${esc(v.nom)}</td><td class="right">${v.quantite}</td><td class="right">${eur(v.montant)}</td><td class="right">${eur(v.especes)}</td></tr>`).join('')}

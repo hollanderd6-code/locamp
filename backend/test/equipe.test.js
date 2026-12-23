@@ -86,15 +86,30 @@ test('ÉQUIPE — un salarié ne voit pas le reste de la gestion', async () => {
 test('ÉQUIPE — la vente part au nom du salarié connecté, sans prix venu de l\'écran', async () => {
   const { appel, appels, fermer } = await monter(STORE(), 'marie');
   try {
-    const r = await appel('/api/equipe/ventes', 'POST', { produit_id: 'gaz', quantite: 2, mode_paiement: 'especes', prix_ttc: 0.01, vendeur_id: 'paul' });
+    const r = await appel('/api/equipe/ventes', 'POST', { produit_id: 'gaz', quantite: 2, mode_paiement: 'especes', resident_id: 'r1', prix_ttc: 0.01, vendeur_id: 'paul' });
     assert.equal(r.status, 201);
     const a = appels.find((x) => x.fn === 'equipe_vendre');
     assert.equal(a.args.p_vendeur, 'marie');
     assert.equal(a.args.p_quantite, 2);
     assert.equal(a.args.p_camping, C);
     assert.ok(!Object.keys(a.args).some((k) => /prix/.test(k)), 'aucun prix transmis : la base prend celui du produit');
-    assert.equal((await appel('/api/equipe/ventes', 'POST', { produit_id: 'gaz', quantite: 0, mode_paiement: 'especes' })).status, 400);
-    assert.equal((await appel('/api/equipe/ventes', 'POST', { produit_id: 'gaz', quantite: 1, mode_paiement: 'bitcoin' })).status, 400);
+    assert.equal((await appel('/api/equipe/ventes', 'POST', { produit_id: 'gaz', quantite: 0, mode_paiement: 'especes', client: 'X' })).status, 400);
+    assert.equal((await appel('/api/equipe/ventes', 'POST', { produit_id: 'gaz', quantite: 1, mode_paiement: 'bitcoin', client: 'X' })).status, 400);
+  } finally { fermer(); }
+});
+
+test('ÉQUIPE — une vente sans acheteur est refusée ; un nom libre suffit pour un non-locataire', async () => {
+  const { appel, appels, fermer } = await monter(STORE(), 'marie');
+  try {
+    const vente = { produit_id: 'gaz', quantite: 1, mode_paiement: 'especes' };
+    for (const client of [undefined, null, '', '   ']) {
+      const r = await appel('/api/equipe/ventes', 'POST', { ...vente, client });
+      assert.equal(r.status, 400);
+      assert.match(r.json.error, /acheteur/);
+    }
+    assert.equal(appels.filter((x) => x.fn === 'equipe_vendre').length, 0);
+    assert.equal((await appel('/api/equipe/ventes', 'POST', { ...vente, client: ' Jean Passant ' })).status, 201);
+    assert.equal(appels.find((x) => x.fn === 'equipe_vendre').args.p_client, 'Jean Passant');
   } finally { fermer(); }
 });
 
@@ -152,4 +167,32 @@ test('ÉQUIPE — début de journée à Paris, y compris aux changements d\'heur
   assert.equal(debutJourParis(new Date('2026-07-01T23:30:00Z')), '2026-07-01T22:00:00.000Z'); // déjà le 2 juillet à Paris
   assert.equal(debutJourParis(new Date('2026-03-29T10:00:00Z')), '2026-03-28T23:00:00.000Z'); // passage à l'heure d'été
   assert.equal(debutJourParis(new Date('2026-10-25T10:00:00Z')), '2026-10-24T22:00:00.000Z'); // retour à l'heure d'hiver
+});
+
+test('ÉQUIPE — paiement plus tard : dû sans limite de date, compté le jour où il est reçu, une seule fois', async () => {
+  const store = STORE();
+  store.equipe_ventes.push({ id: 'v-due', camping_id: C, vendeur_id: 'marie', created_at: new Date(Date.now() - 5 * 86400000).toISOString(),
+    annulee_at: null, payee_at: null, payee_par: null, produit_nom: 'Butane', quantite: 1, montant: 40, mode_paiement: 'plus_tard', client: 'Jean' });
+  const jour = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Paris' });
+  const lien = `/api/equipe/ventes?du=${jour}&au=${jour}`;
+  const paul = await monter(store, 'paul');
+  try {
+    assert.equal((await paul.appel('/api/equipe/ventes/v-due/encaisser', 'POST', { mode_paiement: 'especes' })).status, 403);
+  } finally { paul.fermer(); }
+  const { appel, fermer } = await monter(store, 'marie');
+  try {
+    let r = await appel(lien);
+    assert.deepEqual(r.json.a_encaisser.map((v) => v.id), ['v-due']);
+    assert.equal(r.json.totaux.a_encaisser, 40);
+    assert.equal(r.json.totaux.par_mode.especes, 32.5);
+    assert.equal((await appel('/api/equipe/ventes/v-due/encaisser', 'POST', { mode_paiement: 'plus_tard' })).status, 400);
+    assert.equal((await appel('/api/equipe/ventes/v-due/encaisser', 'POST', { mode_paiement: 'especes' })).status, 200);
+    assert.equal((await appel('/api/equipe/ventes/v-due/encaisser', 'POST', { mode_paiement: 'carte' })).status, 409);
+    r = await appel(lien);
+    assert.deepEqual(r.json.a_encaisser, []);
+    assert.equal(r.json.totaux.par_mode.especes, 72.5, 'reçu aujourd’hui, même si vendu il y a 5 jours');
+    assert.equal(r.json.totaux.montant, 32.5, 'la vente reste comptée le jour où elle a été faite');
+    r = await appel('/api/equipe/ventes');
+    assert.equal(r.json.totaux.par_mode.especes, 105, 'comptée une seule fois sur toute la période');
+  } finally { fermer(); }
 });

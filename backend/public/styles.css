@@ -1760,6 +1760,18 @@ body.mode-salarie #exercice-switch{display:none !important}
 .eq-mode span{display:inline-block;padding:9px 14px;border-radius:20px;border:1px solid var(--hairline);cursor:pointer;font-size:14px}
 .eq-mode input:checked+span{background:var(--nuit);color:var(--ivoire);border-color:var(--nuit);font-weight:600}
 .eq-mode input:focus-visible+span{outline:2px solid var(--sapin);outline-offset:2px}
+.eq-due{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0;border-top:1px solid var(--hairline)}
+.eq-due .muted{font-size:12.5px}
+.eq-due-fin{display:flex;flex-direction:column;align-items:flex-end;gap:6px;flex:none}
+.eq-acheteur{flex:1;min-width:210px}
+.eq-acheteur input{width:100%}
+.eq-choisi{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 8px 8px 14px;border:1px solid var(--sapin);border-radius:12px;background:var(--ivoire)}
+.eq-trouves{margin-top:6px;border:1px solid var(--hairline);border-radius:12px;overflow:hidden}
+.eq-trouves button{display:flex;align-items:center;gap:12px;width:100%;min-height:44px;padding:8px 14px;border:0;border-bottom:1px solid var(--hairline);background:none;font:inherit;color:inherit;text-align:left;cursor:pointer}
+.eq-trouves button:last-child{border-bottom:0}
+.eq-trouves button:hover,.eq-trouves button:focus-visible{background:var(--ivoire)}
+.eq-trouves strong{min-width:46px;flex:none}
+.eq-trouves p{margin:0;padding:10px 14px}
 .eq-table td,.eq-table th{padding:8px 10px;vertical-align:top}
 .eq-table .right{text-align:right}
 .eq-annulee td{color:var(--brume);text-decoration:line-through}
