@@ -12,6 +12,7 @@ function makeSupabaseMock(store, { version = 1 } = {}) {
         const rx = new RegExp('^' + String(pat).replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/%/g, '.*').replace(/_/g, '.') + '$', 'i');
         rows = rows.filter((r) => r[k] != null && rx.test(r[k])); return api;
       },
+      like(k, pat) { const rx = new RegExp('^' + String(pat).replace(/%/g, '.*') + '$'); rows = rows.filter((r) => r[k] != null && rx.test(r[k])); return api; },
       neq(k, v) { rows = rows.filter((r) => r[k] !== v); return api; },
       not(k, op, v) { if (op === 'is' && v === null) rows = rows.filter((r) => r[k] != null); return api; },
       filter(k, op, v) { // seul « cs » (containment jsonb) est utilisé par le code
@@ -35,6 +36,17 @@ function makeSupabaseMock(store, { version = 1 } = {}) {
       maybeSingle() { return Promise.resolve({ data: rows[0] || null, error: null }); },
       single() { return Promise.resolve({ data: rows[0] || null, error: null }); },
       then(res) { return Promise.resolve({ data: rows, error: null }).then(res); },
+      delete() {
+        const filtres = [];
+        const run = () => { const ote = rows.filter((r) => filtres.every((f) => f(r))); store[table] = (store[table] || []).filter((r) => !ote.includes(r)); return { data: ote, error: null }; };
+        const d = {
+          eq(k, v) { filtres.push((r) => r[k] === v); return d; },
+          in(k, vals) { filtres.push((r) => vals.includes(r[k])); return d; },
+          select() { return d; },
+          then(res) { return Promise.resolve(run()).then(res); },
+        };
+        return d;
+      },
       update(patch) {
         // Filtres chaînables (.eq().eq()…), appliqués à l'exécution ; .select().single() renvoie la ligne modifiée.
         const targets = rows;

@@ -2791,13 +2791,13 @@ async function vueFicheClient(id) {
              sur elle. */ ''}</div>
         ${lesContrats.length ? `<table style="margin-top:10px"><thead><tr><th>N°</th><th>Période</th><th>Statut</th><th></th></tr></thead>
         <tbody>${lesContrats.map((c) => `<tr>
-          <td><strong>${esc(c.numero || '—')}</strong></td>
+          <td style="white-space:nowrap"><strong>${esc(c.numero || '—')}</strong></td>
           <td class="muted">${c.date_debut ? dfr(c.date_debut) : '—'} → ${c.date_fin ? dfr(c.date_fin) : 'illimité'}</td>
-          <td><span class="badge ${c.statut === 'signe' ? 'reglee' : c.statut === 'brouillon' ? 'brouillon' : 'emise'}">${/* statut accentue */ esc(lib(c.statut))}</span></td>
+          <td><span class="badge ${ctrBadge(c)}">${esc(ctrStatut(c))}</span>${ctrSuivi(c) ? `<div class="muted" style="font-size:12px;margin-top:3px">${esc(ctrSuivi(c))}</div>` : ''}</td>
           <td class="right">
             <button class="btn btn-ghost btn-sm" data-act="telechargerContrat" data-a1="${c.id}" title="Télécharger le PDF (pour impression et signature papier)">Télécharger</button>
             ${c.statut !== 'signe' && c.statut !== 'brouillon' ? `
-              <button class="btn btn-ghost btn-sm" data-act="contratVersSignature" data-a1="${c.id}" title="Signature électronique par e-mail">Envoyer en signature</button>
+              ${ctrActionsEmis(c)}
               <button class="btn btn-ghost btn-sm" data-act="signerContratPapier" data-a1="${c.id}" title="Le résident a signé sur papier : marquer signé (scan facultatif)">Signé (papier)</button>` : ''}
             ${/* Un brouillon est un contrat dont le PDF n'a pas abouti : sans lui
                  aucune suite n'est possible. Deux issues, reprendre ou jeter. */
@@ -3771,13 +3771,29 @@ const ctrJours = (d) => (d ? Math.floor((new Date(d) - new Date()) / CTR_J) : nu
 
 /* Un contrat « en attente » est emis mais pas signe : c'est le seul
    etat ou l'action attend quelqu'un d'autre que nous. */
-const ctrEnAttente = (c) => !['signe', 'brouillon', 'annule'].includes(c.statut);
+const ctrAEnvoyer = (c) => c.statut === 'emis' && c.signature?.statut !== 'envoye';
+const ctrEnAttente = (c) => !['signe', 'brouillon', 'annule'].includes(c.statut) && !ctrAEnvoyer(c);
+// « émis » ne disait pas si le résident avait reçu le contrat.
+const ctrStatut = (c) => (ctrAEnvoyer(c) ? 'à envoyer' : c.statut === 'emis' ? 'en attente de signature' : lib(c.statut));
+const ctrBadge = (c) => (c.statut === 'signe' ? 'reglee' : c.statut === 'brouillon' || ctrAEnvoyer(c) ? 'brouillon' : 'emise');
+const ctrSuivi = (c) => (c.statut === 'emis' && c.signature?.statut === 'envoye'
+  ? `Envoyé le ${dfr(c.signature.date_envoi)}${c.signature.dernier_rappel ? ` · dernier rappel le ${dfr(c.signature.dernier_rappel)}` : ' · rappel tous les 7 jours'}` : '');
+function ctrActionsEmis(c, principal = 'ghost') {
+  if (c.statut !== 'emis') return '';
+  const doc = c.signature;
+  return (doc?.statut === 'envoye'
+    ? `<button class="btn btn-${principal} btn-sm" data-act="renvoyerSignature" data-a1="${doc.id}" title="Renvoyer l’e-mail et la notification maintenant">Relancer</button>`
+    : `<button class="btn btn-ghost btn-sm" data-act="supprimerContrat" data-a1="${c.id}" data-a2="${esc(c.numero || '')}" data-a3="1">Supprimer</button>
+       ${doc?.zones ? `<button class="btn btn-${principal} btn-sm" data-act="envoyerSignature" data-a1="${doc.id}" title="Les zones sont placées : envoyer au résident">Envoyer au résident</button>`
+    : `<button class="btn btn-${principal} btn-sm" data-act="contratVersSignature" data-a1="${c.id}" title="Signature électronique par e-mail">Envoyer en signature</button>`}`);
+}
 
 function ctrEtat(c) {
   if (c.statut === 'brouillon') return { txt: 'Brouillon', col: CTR_AMBRE, rang: 3 };
   if (c.statut === 'annule') return { txt: 'Annulé', col: 'var(--brume)', rang: 5 };
   const j = ctrJours(c.date_fin);
   if (c.date_fin && j < 0) return { txt: 'Échu le ' + dfr(c.date_fin), col: 'var(--rouge)', rang: 0 };
+  if (ctrAEnvoyer(c)) return { txt: 'À envoyer', col: CTR_AMBRE, rang: 1 };
   if (ctrEnAttente(c)) return { txt: 'En attente de signature', col: CTR_AMBRE, rang: 1 };
   if (c.date_fin && j <= 60) return { txt: `Fin dans ${j} j`, col: CTR_AMBRE, rang: 2 };
   return { txt: 'Signé', col: 'var(--sapin)', rang: 4 };
@@ -3792,6 +3808,7 @@ const CTR_FILTRES = [
     if (['brouillon', 'annule'].includes(c.statut) || !c.date_fin) return false;
     return ctrJours(c.date_fin) <= 60;
   }],
+  ['envoyer', 'À envoyer', (c) => ctrAEnvoyer(c)],
   ['attente', 'En attente', (c) => ctrEnAttente(c)],
   ['signes', 'Signés', (c) => c.statut === 'signe'],
   ['brouillons', 'Brouillons', (c) => c.statut === 'brouillon'],
@@ -3858,7 +3875,7 @@ function ctrFiche(c) {
     boutons.push(`<button class="btn btn-ghost btn-sm" data-act="telechargerContrat" data-a1="${c.id}">PDF</button>`);
     if (!signe) {
       boutons.push(`<button class="btn btn-ghost btn-sm" data-act="signerContratPapier" data-a1="${c.id}">Signé (papier)</button>`);
-      boutons.push(`<button class="btn btn-primary btn-sm" data-act="contratVersSignature" data-a1="${c.id}">Envoyer en signature</button>`);
+      boutons.push(ctrActionsEmis(c, 'primary'));
     } else if (c.date_fin && ctrJours(c.date_fin) <= 60) {
       boutons.push(`<button class="btn btn-primary btn-sm" data-act="renouvelerContrat" data-a1="${c.id}">Renouveler</button>`);
     }
@@ -3868,12 +3885,12 @@ function ctrFiche(c) {
     ['Période', `${c.date_debut ? dfr(c.date_debut) : '—'} → ${c.date_fin ? dfr(c.date_fin) : 'illimité'}`],
     ['Loyer mensuel', ctrEur(c.montant_mensuel)],
     ['Emplacement', emp ? esc(emp) : '<span class="muted">non rattaché</span>'],
-    ['Statut', `<span class="badge ${signe ? 'reglee' : brouillon ? 'brouillon' : 'emise'}">${lib(c.statut)}</span>`],
+    ['Statut', `<span class="badge ${ctrBadge(c)}">${esc(ctrStatut(c))}</span>`],
     ['Signature', signe
       ? 'signé' + (c.date_signature ? ' le ' + dfr(c.date_signature) : '')
       : brouillon
         ? '<span style="color:' + CTR_AMBRE + '">PDF non généré</span>'
-        : '<span style="color:' + CTR_AMBRE + '">en attente du résident</span>'],
+        : `<span style="color:${CTR_AMBRE}">${ctrAEnvoyer(c) ? 'pas encore envoyé au résident' : esc(ctrSuivi(c) || 'en attente du résident')}</span>`],
   ];
 
   return `
@@ -3902,7 +3919,7 @@ function ctrFiche(c) {
       <div class="card" style="padding:0;overflow:hidden">
         ${infos.map(([k, v]) => `
           <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;
-                      padding:0 18px;height:46px;border-bottom:1px solid var(--hairline)">
+                      padding:8px 18px;min-height:46px;border-bottom:1px solid var(--hairline)">
             <span class="muted" style="font-size:13px">${k}</span>
             <span style="font-size:13.5px;text-align:right">${v}</span>
           </div>`).join('')}
@@ -5928,12 +5945,13 @@ window.regenererContrat = async (id) => {
   } catch (e) { toast(e.message || 'Erreur', true); }
 };
 
-window.supprimerContrat = async (id, numero) => {
-  if (!await askConfirm(`Supprimer le brouillon ${numero || ''} ?\n\nIl n'a pas de PDF et n'a jamais été envoyé.`,
-    { titre: 'Supprimer le brouillon', ok: 'Supprimer', danger: true })) return;
+window.supprimerContrat = async (id, numero, avecPdf) => {
+  if (!await askConfirm(avecPdf ? `Supprimer le contrat ${numero || ''} et son PDF ?\n\nIl n'est ni signé, ni en attente chez le résident. C'est définitif.`
+    : `Supprimer le brouillon ${numero || ''} ?\n\nIl n'a pas de PDF et n'a jamais été envoyé.`,
+    { titre: avecPdf ? 'Supprimer le contrat' : 'Supprimer le brouillon', ok: 'Supprimer', danger: true })) return;
   try {
     await api(`/api/contrats/${id}`, { method: 'DELETE' });
-    toast('Brouillon supprimé');
+    toast(avecPdf ? 'Contrat supprimé' : 'Brouillon supprimé');
     route();
   } catch (e) { toast(e.message || 'Erreur', true); }
 };
@@ -6211,11 +6229,13 @@ window.enregistrerZones = async () => {
   } catch (e) { toast(e.message, true); }
 };
 
-window.envoyerSignature = async (id) => {
-  if (!await askConfirm('Envoyer le document au signataire par e-mail ?')) return;
+window.renvoyerSignature = (id) => window.envoyerSignature(id, true);
+window.envoyerSignature = async (id, relance) => {
+  if (!await askConfirm(relance === true ? 'Renvoyer maintenant l’e-mail et la notification au résident ?' : 'Envoyer le document au signataire par e-mail ?')) return;
   try {
     const r = await api(`/api/signatures/${id}/envoyer`, { method: 'POST' });
-    toast(`Document envoyé à ${r.envoye_a}`);
+    toast(r.email === false ? 'L’envoi d’e-mails n’est pas configuré : aucun e-mail n’est parti.'
+      : `E-mail envoyé à ${r.envoye_a}${r.notification && r.espace ? ', et notification dans son espace locataire' : r.espace ? '' : ' (pas encore d’espace locataire : e-mail seul)'}`, r.email === false);
     route();
   } catch (e) { toast(e.message, true); }
 };
