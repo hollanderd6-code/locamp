@@ -742,6 +742,18 @@ function nomFichierFacture(f, resident) {
   return base.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[\\/:*?"<>|]+/g, '-').replace(/\s+/g, ' ').trim() + '.pdf';
 }
 
+// Échec pendant la création : les ventes réservées redeviennent facturables,
+// sauf si la facture existe quand même (erreur survenue après son enregistrement).
+async function liberer(campingId, residentId, periode, prises) {
+  if (!prises.length) return;
+  const ventesFacture = require('./ventes-facture');
+  try {
+    const f = await factureDePeriodeExistante(campingId, residentId, periode);
+    if (f) await ventesFacture.rattacher(campingId, prises, f.id);
+    else await ventesFacture.liberer(campingId, prises);
+  } catch (e) { console.error('[facturation:liberer]', e.message); }
+}
+
 // Facturation mensuelle d'un camping pour une période.
 async function runFacturationMensuelle(campingId, periode) {
   periode = periode || currentPeriode();
@@ -768,6 +780,10 @@ async function runFacturationMensuelle(campingId, periode) {
   const parRes = {};
   for (const c of (contrats || [])) if (!parRes[c.resident_id]) parRes[c.resident_id] = c;
 
+  // Ventes de l'équipe « paiement plus tard » (require tardif : dépendance croisée).
+  const ventesFacture = require('./ventes-facture');
+  const ventes = await ventesFacture.ventesAFacturer(campingId);
+
   const res = { periode, crees: 0, ignores: 0, erreurs: 0, factures: [] };
   for (const r of (residents || [])) {
     const c = parRes[r.id] || null;
@@ -783,12 +799,17 @@ async function runFacturationMensuelle(campingId, periode) {
     const lignes = buildLignes(c, r, periode, parametres);
     if (!lignes.length) { res.ignores++; continue; }
 
+    let prises = [];
     try {
-      const f = await creerFacture({ campingId, resident_id: r.id, contrat_id: c ? c.id : null, periode, lignes });
+      prises = await ventesFacture.reserver(campingId, ventes[r.id]);
+      const f = await creerFacture({ campingId, resident_id: r.id, contrat_id: c ? c.id : null, periode,
+        lignes: [...lignes, ...prises.map(lignePrestation)] });
+      await ventesFacture.rattacher(campingId, prises, f.id);
       res.crees++;
       res.factures.push({ id: f.id, numero: f.numero, total_ttc: f.total_ttc, resident_id: r.id });
     } catch (e) {
       console.error('[facturation]', r.id, e.message);
+      await liberer(campingId, r.id, periode, prises);
       res.erreurs++;
     }
   }
