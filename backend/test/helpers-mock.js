@@ -47,7 +47,9 @@ function makeSupabaseMock(store, { version = 1 } = {}) {
         const u = {
           eq(k, v) { filtres.push((r) => r[k] === v); return u; },
           in(k, vals) { filtres.push((r) => vals.includes(r[k])); return u; },
+          is(k, v) { filtres.push((r) => (v === null ? r[k] == null : r[k] === v)); return u; },
           select() { return u; },
+          maybeSingle() { return u.single(); },
           single() { const hit = run(); return Promise.resolve({ data: hit[0] || null, error: null }); },
           then(res) { run(); return Promise.resolve({ data: null, error: null }).then(res); },
         };

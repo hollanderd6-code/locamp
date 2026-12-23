@@ -20,7 +20,8 @@ const { auth, campingScope, droitsEffectifs } = require('../middleware/auth');
 const router = express.Router();
 router.use(auth, campingScope);
 
-const MODES = ['especes', 'carte', 'cheque', 'autre'];
+const MODES_RECUS = ['especes', 'carte', 'cheque', 'autre'];
+const MODES = [...MODES_RECUS, 'plus_tard'];   // plus_tard : db/28
 const r2 = (n) => Math.round(Number(n || 0) * 100) / 100;
 
 const estSalarie = (req) => req.activeRole === 'salarie';
@@ -178,24 +179,47 @@ async function nomsUtilisateurs(ids) {
 
 // GET /api/equipe/ventes?du=AAAA-MM-JJ&au=AAAA-MM-JJ&vendeur_id=&produit_id=
 // Le salarié ne voit que ses ventes. Totaux hors ventes annulées.
+//   - montant, quantite, par_produit : ce qui a été VENDU dans la période ;
+//   - par_mode, especes : l'argent REÇU dans la période, au nom de qui l'a
+//     reçu (une vente « plus tard » compte le jour où elle est payée) ;
+//   - a_encaisser : toutes les ventes pas encore payées, sans limite de date.
 router.get('/ventes', gestionOuSalarie, async (req, res) => {
   try {
-    let q = supabase.from('equipe_ventes').select('*').eq('camping_id', req.activeCampingId);
-    if (estSalarie(req)) q = q.eq('vendeur_id', req.user.uid);
-    else if (req.query.vendeur_id) q = q.eq('vendeur_id', req.query.vendeur_id);
-    if (req.query.produit_id) q = q.eq('produit_id', req.query.produit_id);
+    const personne = estSalarie(req) ? req.user.uid : (req.query.vendeur_id || null);
+    const lire = (colonnePersonne = 'vendeur_id') => {
+      let q = supabase.from('equipe_ventes').select('*').eq('camping_id', req.activeCampingId);
+      if (personne) q = q.eq(colonnePersonne, personne);
+      if (req.query.produit_id) q = q.eq('produit_id', req.query.produit_id);
+      return q;
+    };
     const jour = /^\d{4}-\d{2}-\d{2}$/;
-    if (jour.test(req.query.du || '')) q = q.gte('created_at', debutJourParis(new Date(`${req.query.du}T12:00:00Z`)));
+    const debut = jour.test(req.query.du || '') ? debutJourParis(new Date(`${req.query.du}T12:00:00Z`)) : null;
+    let fin = null;
     if (jour.test(req.query.au || '')) {
       const lendemain = new Date(`${req.query.au}T12:00:00Z`); lendemain.setUTCDate(lendemain.getUTCDate() + 1);
-      q = q.lt('created_at', debutJourParis(lendemain));
+      fin = debutJourParis(lendemain);
     }
-    const { data, error } = await q.order('created_at', { ascending: false }).limit(1000);
-    if (error) throw error;
-    const ventes = data || [];
+    const borner = (q, col) => {
+      if (debut) q = q.gte(col, debut);
+      if (fin) q = q.lt(col, fin);
+      return q.order(col, { ascending: false }).limit(1000);
+    };
+    const [vendues, payees, dues] = await Promise.all([
+      borner(lire(), 'created_at'),
+      borner(lire('payee_par').not('payee_at', 'is', null), 'payee_at'),
+      lire().eq('mode_paiement', 'plus_tard').is('annulee_at', null).order('created_at', { ascending: true }).limit(1000),
+    ]);
+    if (vendues.error) throw vendues.error;
+    // payee_at absent : db/28 pas encore exécutée, on n'offre pas « plus tard ».
+    const plusTardPossible = !payees.error;
+    if (dues.error) throw dues.error;
+    const ventes = vendues.data || [];
+    const encaissees = payees.data || [];
+    const aEncaisser = dues.data || [];
 
-    const noms = await nomsUtilisateurs(ventes.flatMap((v) => [v.vendeur_id, v.annulee_par]));
-    const rids = [...new Set(ventes.map((v) => v.resident_id).filter(Boolean))];
+    const toutes = [...ventes, ...encaissees, ...aEncaisser];
+    const noms = await nomsUtilisateurs(toutes.flatMap((v) => [v.vendeur_id, v.annulee_par, v.payee_par]));
+    const rids = [...new Set(toutes.map((v) => v.resident_id).filter(Boolean))];
     const residents = {};
     if (rids.length) {
       const { data: rs } = await supabase.from('residents').select('id,nom,prenom').in('id', rids);
@@ -203,27 +227,36 @@ router.get('/ventes', gestionOuSalarie, async (req, res) => {
     }
 
     const debutJour = debutJourParis();
-    const totaux = { montant: 0, quantite: 0, par_mode: {}, par_produit: {}, par_vendeur: {} };
-    const lignes = ventes.map((v) => {
-      if (!v.annulee_at) {
-        totaux.montant = r2(totaux.montant + Number(v.montant));
-        totaux.quantite += v.quantite;
-        totaux.par_mode[v.mode_paiement] = r2((totaux.par_mode[v.mode_paiement] || 0) + Number(v.montant));
-        const p = (totaux.par_produit[v.produit_nom] ||= { quantite: 0, montant: 0 });
-        p.quantite += v.quantite; p.montant = r2(p.montant + Number(v.montant));
-        const vd = (totaux.par_vendeur[v.vendeur_id] ||= { nom: noms[v.vendeur_id] || '—', quantite: 0, montant: 0, especes: 0 });
-        vd.quantite += v.quantite; vd.montant = r2(vd.montant + Number(v.montant));
-        if (v.mode_paiement === 'especes') vd.especes = r2(vd.especes + Number(v.montant));
-      }
-      return {
-        ...v,
-        vendeur_nom: noms[v.vendeur_id] || '—',
-        annulee_par_nom: v.annulee_par ? (noms[v.annulee_par] || '—') : null,
-        resident_nom: v.resident_id ? (residents[v.resident_id] || 'Résident') : null,
-        annulable: !v.annulee_at && (estGestion(req) || (v.vendeur_id === req.user.uid && v.created_at >= debutJour)),
-      };
+    const totaux = { montant: 0, quantite: 0, par_mode: {}, par_produit: {}, par_vendeur: {}, a_encaisser: 0 };
+    const vendeur = (id) => (totaux.par_vendeur[id] ||= { nom: noms[id] || '—', quantite: 0, montant: 0, especes: 0 });
+    const recevoir = (v, qui) => {
+      totaux.par_mode[v.mode_paiement] = r2((totaux.par_mode[v.mode_paiement] || 0) + Number(v.montant));
+      if (v.mode_paiement === 'especes') { const vd = vendeur(qui); vd.especes = r2(vd.especes + Number(v.montant)); }
+    };
+    const presenter = (v) => ({
+      ...v,
+      vendeur_nom: noms[v.vendeur_id] || '—',
+      annulee_par_nom: v.annulee_par ? (noms[v.annulee_par] || '—') : null,
+      payee_par_nom: v.payee_par ? (noms[v.payee_par] || '—') : null,
+      resident_nom: v.resident_id ? (residents[v.resident_id] || 'Résident') : null,
+      annulable: !v.annulee_at && (estGestion(req) || (v.vendeur_id === req.user.uid && v.created_at >= debutJour)),
+      encaissable: !v.annulee_at && v.mode_paiement === 'plus_tard',
     });
-    res.json({ ventes: lignes, totaux });
+    for (const v of ventes) {
+      if (v.annulee_at) continue;
+      totaux.montant = r2(totaux.montant + Number(v.montant));
+      totaux.quantite += v.quantite;
+      const p = (totaux.par_produit[v.produit_nom] ||= { quantite: 0, montant: 0 });
+      p.quantite += v.quantite; p.montant = r2(p.montant + Number(v.montant));
+      const vd = vendeur(v.vendeur_id);
+      vd.quantite += v.quantite; vd.montant = r2(vd.montant + Number(v.montant));
+      // Payée sur le moment ; les paiements différés sont comptés juste après.
+      if (v.mode_paiement !== 'plus_tard' && !v.payee_at) recevoir(v, v.vendeur_id);
+    }
+    for (const v of encaissees) if (!v.annulee_at) recevoir(v, v.payee_par || v.vendeur_id);
+    totaux.a_encaisser = r2(aEncaisser.reduce((s, v) => s + Number(v.montant), 0));
+
+    res.json({ ventes: ventes.map(presenter), a_encaisser: aEncaisser.map(presenter), totaux, plus_tard_possible: plusTardPossible });
   } catch (e) { console.error('[equipe:ventes]', e.message); res.status(500).json({ error: 'Erreur serveur' }); }
 });
 
@@ -246,7 +279,8 @@ router.get('/clients', gestionOuSalarie, async (req, res) => {
   } catch (e) { console.error('[equipe:clients]', e.message); res.status(500).json({ error: 'Erreur serveur' }); }
 });
 
-// POST /api/equipe/ventes { produit_id, quantite, mode_paiement, resident_id?, client?, note? }
+// POST /api/equipe/ventes { produit_id, quantite, mode_paiement, resident_id | client, note? }
+// L'acheteur est obligatoire : un locataire (resident_id) ou un nom (client).
 // Le prix vient du produit : ni le salarié ni l'écran ne le fixent.
 router.post('/ventes', gestionOuSalarie, async (req, res) => {
   const b = req.body || {};
@@ -256,6 +290,8 @@ router.post('/ventes', gestionOuSalarie, async (req, res) => {
   if (!MODES.includes(b.mode_paiement)) return res.status(400).json({ error: 'Moyen de paiement invalide.' });
 
   let residentId = b.resident_id || null;
+  const client = String(b.client || '').trim().slice(0, 120) || null;
+  if (!residentId && !client) return res.status(400).json({ error: 'Indiquez l\u2019acheteur : nom ou numéro de parcelle.' });
   if (residentId) {
     const { data: r } = await supabase.from('residents').select('id')
       .eq('camping_id', req.activeCampingId).eq('id', residentId).maybeSingle();
@@ -264,8 +300,11 @@ router.post('/ventes', gestionOuSalarie, async (req, res) => {
   const { data, error } = await supabase.rpc('equipe_vendre', {
     p_camping: req.activeCampingId, p_produit: b.produit_id, p_quantite: quantite, p_mode: b.mode_paiement,
     p_vendeur: req.user.uid, p_resident: residentId,
-    p_client: b.client ? String(b.client).slice(0, 120) : null, p_note: b.note ? String(b.note).slice(0, 500) : null,
+    p_client: client, p_note: b.note ? String(b.note).slice(0, 500) : null,
   });
+  if (error && b.mode_paiement === 'plus_tard' && /mode_paiement_check/.test(error.message || '')) {
+    return res.status(409).json({ error: 'Le paiement plus tard n\u2019est pas encore activé (db/28 à exécuter).' });
+  }
   if (error) return erreurSql(res, error, 'vente');
   const vente = Array.isArray(data) ? data[0] : data;
   await writeAudit(req, { action: 'create', entite: 'equipe_ventes', entite_id: vente?.id, apres: vente });
@@ -301,6 +340,31 @@ router.post('/ventes/:id/annuler', gestionOuSalarie, async (req, res) => {
   const vente = Array.isArray(data) ? data[0] : data;
   await writeAudit(req, { action: 'update', entite: 'equipe_ventes', entite_id: req.params.id, avant: v, apres: vente });
   res.json({ vente });
+});
+
+// POST /api/equipe/ventes/:id/encaisser { mode_paiement }
+// L'acheteur paie une vente « plus tard ». Le salarié n'encaisse que ses ventes.
+router.post('/ventes/:id/encaisser', gestionOuSalarie, async (req, res) => {
+  try {
+    const mode = req.body?.mode_paiement;
+    if (!MODES_RECUS.includes(mode)) return res.status(400).json({ error: 'Moyen de paiement invalide.' });
+    const { data: v } = await supabase.from('equipe_ventes').select('*')
+      .eq('camping_id', req.activeCampingId).eq('id', req.params.id).maybeSingle();
+    if (!v) return res.status(404).json({ error: 'Vente introuvable.' });
+    if (!estGestion(req) && v.vendeur_id !== req.user.uid) {
+      return res.status(403).json({ error: 'Vous ne pouvez encaisser que vos propres ventes.' });
+    }
+    // Les conditions sont dans la mise à jour : deux encaissements simultanés
+    // ne peuvent pas passer tous les deux, ni une vente annulée entre-temps.
+    const { data: vente, error } = await supabase.from('equipe_ventes')
+      .update({ mode_paiement: mode, payee_at: new Date().toISOString(), payee_par: req.user.uid })
+      .eq('camping_id', req.activeCampingId).eq('id', req.params.id)
+      .eq('mode_paiement', 'plus_tard').is('annulee_at', null).select().maybeSingle();
+    if (error) throw error;
+    if (!vente) return res.status(409).json({ error: 'Cette vente est déjà payée ou annulée.' });
+    await writeAudit(req, { action: 'update', entite: 'equipe_ventes', entite_id: v.id, avant: v, apres: vente });
+    res.json({ vente });
+  } catch (e) { console.error('[equipe:encaisser]', e.message); res.status(500).json({ error: 'Erreur serveur' }); }
 });
 
 /* ----------------------------- Salariés --------------------------------- */
