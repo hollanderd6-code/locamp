@@ -76,6 +76,7 @@ object Configuration {
         type == "nouveau_message" -> "messagerie"
         type == "message_equipe" -> "mes-messages"
         type == "message_salarie" -> "equipe-messages"
+        type == "nouvel_email" -> "emails"
         type == "stock_bas" -> "stock"
         type == "vente_equipe" -> "equipe"
         type == "relance" || type == "paiement_recu" -> "impayes"
