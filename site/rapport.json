@@ -1,167 +1,167 @@
 [
   {
     "ecran": "gestion-ordi-00-connexion",
-    "ms": 3776,
+    "ms": 3892,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-01-dashboard",
-    "ms": 694,
+    "ms": 703,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-02-carte",
-    "ms": 782,
+    "ms": 734,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-03-emplacements",
-    "ms": 1220,
+    "ms": 1149,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-04-residents",
-    "ms": 1314,
+    "ms": 998,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-05-contrats",
-    "ms": 1080,
+    "ms": 1179,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-06-signatures",
-    "ms": 1098,
+    "ms": 1128,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-07-factures",
-    "ms": 1604,
+    "ms": 1377,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-08-reglements",
-    "ms": 1062,
+    "ms": 1128,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-09-impayes",
-    "ms": 1066,
+    "ms": 1167,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-10-messagerie",
-    "ms": 1085,
+    "ms": 1150,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-11-compteurs",
-    "ms": 715,
+    "ms": 695,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-12-compta",
-    "ms": 912,
+    "ms": 913,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-13-parametres",
-    "ms": 2528,
+    "ms": 2330,
     "problemes": []
   },
   {
     "ecran": "gestion-ordi-14-administration",
-    "ms": 752,
+    "ms": 784,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-00-connexion",
-    "ms": 3778,
+    "ms": 3830,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-01-dashboard",
-    "ms": 730,
+    "ms": 715,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-02-carte",
-    "ms": 800,
+    "ms": 1049,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-03-emplacements",
-    "ms": 1253,
+    "ms": 1317,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-04-residents",
-    "ms": 1318,
+    "ms": 1176,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-05-contrats",
-    "ms": 1189,
+    "ms": 1166,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-06-signatures",
-    "ms": 1214,
+    "ms": 1176,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-07-factures",
-    "ms": 1500,
+    "ms": 1492,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-08-reglements",
-    "ms": 1181,
+    "ms": 1188,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-09-impayes",
-    "ms": 1269,
+    "ms": 1179,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-10-messagerie",
-    "ms": 1105,
+    "ms": 1070,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-11-compteurs",
-    "ms": 755,
+    "ms": 722,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-12-compta",
-    "ms": 947,
+    "ms": 914,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-13-parametres",
-    "ms": 2363,
+    "ms": 3818,
     "problemes": []
   },
   {
     "ecran": "gestion-tel-14-administration",
-    "ms": 776,
+    "ms": 768,
     "problemes": []
   },
   {
     "ecran": "portail-tel-00-connexion",
-    "ms": 2666,
+    "ms": 2454,
     "problemes": []
   },
   {
     "ecran": "portail-tel-1-solde",
-    "ms": 730,
+    "ms": 728,
     "problemes": []
   },
   {
     "ecran": "portail-tel-2-factures",
-    "ms": 723,
+    "ms": 708,
     "problemes": []
   },
   {
@@ -171,32 +171,32 @@
   },
   {
     "ecran": "portail-tel-4-documents",
-    "ms": 747,
+    "ms": 731,
     "problemes": []
   },
   {
     "ecran": "portail-ordi-00-connexion",
-    "ms": 2386,
+    "ms": 2258,
     "problemes": []
   },
   {
     "ecran": "portail-ordi-1-solde",
-    "ms": 688,
+    "ms": 677,
     "problemes": []
   },
   {
     "ecran": "portail-ordi-2-factures",
-    "ms": 680,
+    "ms": 679,
     "problemes": []
   },
   {
     "ecran": "portail-ordi-3-messages",
-    "ms": 702,
+    "ms": 695,
     "problemes": []
   },
   {
     "ecran": "portail-ordi-4-documents",
-    "ms": 698,
+    "ms": 695,
     "problemes": []
   }
 ]
