@@ -294,7 +294,7 @@ app.get('/health', (req, res) => res.json({ status: 'ok', ts: new Date().toISOSt
 // Routes
 // Pushs retenus hors horaires : l'activité du serveur les envoie aussi
 // (au plus toutes les 5 minutes), en plus du cron.
-app.use('/api', (req, res, next) => { require('./lib/horaires').verifierDifferes(); require('./lib/boite-mail').verifierNouveaux(); next(); });
+app.use('/api', (req, res, next) => { require('./lib/horaires').verifierDifferes(); require('./lib/boite-mail').verifierNouveaux(); require('./lib/demande-signature').verifierRappels(); next(); });
 app.use('/api/auth', authRoutes);
 app.use('/api/camping', campingRoutes);
 app.use('/api/emplacements', emplacementsRoutes);

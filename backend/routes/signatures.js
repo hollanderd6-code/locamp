@@ -3,7 +3,7 @@ const crypto = require('crypto');
 const multer = require('multer');
 const { supabase } = require('../lib/supabase');
 const { writeAudit } = require('../lib/audit');
-const { sendEmail } = require('../lib/email');
+const { envoyerDemande } = require('../lib/demande-signature');
 const { uploadDocument, signedUrl } = require('../lib/storage');
 const { sha256, nbPages, normaliserChamps, signerDocument, CONSENTEMENT } = require('../lib/signature');
 const { auth, campingScope, requirePerm, requireRole } = require('../middleware/auth');
@@ -183,53 +183,16 @@ router.post('/:id/envoyer', requirePerm('gerer_residents'), async (req, res) => 
     if (!doc.resident_id) return res.status(400).json({ error: 'Aucun signataire désigné' });
     if (!(doc.champs || []).length) return res.status(400).json({ error: 'Place au moins une zone de signature' });
 
-    const { data: resident } = await supabase.from('residents').select('nom,prenom,email')
-      .eq('id', doc.resident_id).maybeSingle();
-    if (!resident?.email) return res.status(400).json({ error: 'Le signataire n\u2019a pas d\u2019adresse e-mail' });
-
-    const jeton = crypto.randomBytes(32).toString('hex');
-    const expire = new Date(Date.now() + 30 * 86400000).toISOString();   // 30 jours
-
-    await supabase.from('documents_signature').update({
-      statut: 'envoye', jeton, jeton_expire: expire, date_envoi: new Date().toISOString(),
-    }).eq('id', doc.id);
-
-    const { data: camping } = await supabase.from('campings').select('nom,raison_sociale')
-      .eq('id', req.activeCampingId).maybeSingle();
-    const nomCamping = camping?.nom || camping?.raison_sociale || 'Votre camping';
     // URL de base : sans slash final. Fallback sur l'hôte de la requête si la
     // variable n'est pas définie (un lien RELATIF forcerait Brevo à le réécrire).
     const base = (process.env.PUBLIC_APP_URL
       || `${req.protocol}://${req.get('host')}`).replace(/\/$/, '');
-    const lien = `${base}/signature/?jeton=${jeton}`;
-
-    await sendEmail({
-      to: resident.email,
-      subject: `Document à signer — ${doc.titre}`,
-      html: `<p>Bonjour ${resident.prenom || ''},</p>`
-        + `<p>${nomCamping} vous invite à signer électroniquement le document suivant :</p>`
-        + `<p><b>${doc.titre}</b></p>`
-        + (doc.message ? `<p>${String(doc.message).replace(/</g, '&lt;')}</p>` : '')
-        + `<p><a href="${lien}" style="display:inline-block;padding:12px 22px;background:#175243;color:#fff;`
-        + `border-radius:8px;text-decoration:none;font-weight:600">Lire et signer le document</a></p>`
-        + `<p style="font-size:13px;color:#444;margin-top:14px">Si le bouton ne fonctionne pas, copiez-collez ce lien dans votre navigateur :<br>`
-        + `<span style="font-size:12px;color:#175243;word-break:break-all">${lien}</span></p>`
-        + `<p style="font-size:12px;color:#666">Ce lien vous est personnel et expire dans 30 jours. `
-        + `La signature électronique a la même valeur qu\u2019une signature manuscrite (règlement eIDAS).</p>`,
-    });
-
-    // Notification dans l'espace locataire (cloche + push de l'appli Mon camping).
-    // Best-effort : n'empêche jamais l'envoi.
-    require('../lib/notifications').creerNotifResident(req.activeCampingId, doc.resident_id, {
-      type: 'signature_demandee', titre: `Document à signer : ${doc.titre}`,
-      corps: `${nomCamping} vous invite à le lire et le signer, dans Documents ou depuis le lien reçu par e-mail.`,
-      entite: 'signature', entite_id: doc.id,
-    }).catch(() => {});
+    const r = await envoyerDemande(doc, { base });
+    if (r.error) return res.status(r.code).json({ error: r.error });
 
     await writeAudit(req, { action: 'email', entite: 'documents_signature', entite_id: doc.id,
-      apres: { envoye_a: resident.email } });
-
-    res.json({ ok: true, envoye_a: resident.email });
+      apres: { envoye_a: r.envoye_a } });
+    res.json(r);
   } catch (e) { console.error('[sign:envoyer]', e.message); res.status(500).json({ error: 'Erreur serveur' }); }
 });
 

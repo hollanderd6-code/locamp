@@ -5,6 +5,7 @@ const { writeAudit } = require('../lib/audit');
 const { uploadDocument, signedUrl, removeDocument, downloadDocument } = require('../lib/storage');
 const { contexteContrat } = require('../lib/contrat-variables');
 const { buildContratPdf, mergeClauses } = require('../lib/pdf');
+const { suiviContrats } = require('../lib/demande-signature');
 const { auth, campingScope, requireRole } = require('../middleware/auth');
 
 const multer = require('multer');
@@ -54,10 +55,12 @@ async function loadFullContrat(campingId, id) {
 // Génère un numéro C-AAAA-NNNN séquentiel par camping et par année
 async function nextNumero(campingId) {
   const year = new Date().getFullYear();
-  const { count } = await supabase.from('contrats')
-    .select('id', { count: 'exact', head: true })
-    .eq('camping_id', campingId).like('numero', `C-${year}-%`);
-  return `C-${year}-${String((count || 0) + 1).padStart(4, '0')}`;
+  // Après le plus grand numéro, et non le nombre de contrats : une suppression
+  // ferait sinon retomber sur un numéro déjà pris.
+  const { data } = await supabase.from('contrats').select('numero')
+    .eq('camping_id', campingId).like('numero', `C-${year}-%`).order('numero', { ascending: false }).limit(1);
+  const max = parseInt(String(data?.[0]?.numero || '').split('-')[2], 10) || 0;
+  return `C-${year}-${String(max + 1).padStart(4, '0')}`;
 }
 
 // (Re)génère le PDF non signé, calcule l'empreinte, met à jour le contrat.
@@ -82,7 +85,10 @@ router.get('/', async (req, res) => {
     if (req.query.statut) q = q.eq('statut', req.query.statut);
     const { data, error } = await q.order('created_at', { ascending: false });
     if (error) throw error;
-    res.json({ contrats: data });
+    // Où en est la signature (envoyé quand, dernier rappel) : facultatif, la liste s'affiche sans.
+    const suivi = await suiviContrats(req.activeCampingId, (data || []).filter((c) => c.statut === 'emis').map((c) => c.id))
+      .catch((e) => { console.error('[contrats:suivi]', e.message); return {}; });
+    res.json({ contrats: (data || []).map((c) => ({ ...c, signature: suivi[c.id] || null })) });
   } catch (e) { console.error('[contrats:list]', e.message); res.status(500).json({ error: 'Erreur serveur' }); }
 });
 
@@ -312,8 +318,16 @@ router.post('/:id/envoyer-signature', requireRole('admin', 'gestionnaire'), asyn
     if (!c.pdf_path) return res.status(400).json({ error: 'Ce contrat n\u2019a pas encore de PDF.' });
     if (c.statut === 'signe') return res.status(409).json({ error: 'Contrat déjà signé.' });
 
-    const { downloadDocument } = require('../lib/storage');
     const buffer = await downloadDocument(c.pdf_path);
+
+    // Une seule demande par contrat : on reprend celle qui existe.
+    const { data: existants } = await supabase.from('documents_signature').select('*')
+      .eq('camping_id', req.activeCampingId).eq('contrat_id', c.id).in('statut', ['brouillon', 'envoye']);
+    if ((existants || []).some((d) => d.statut === 'envoye')) {
+      return res.status(409).json({ error: 'Ce contrat est déjà envoyé et attend la signature du résident.' });
+    }
+    const repris = (existants || []).find((d) => d.hash_original === sha256(buffer));
+    if (repris) return res.json({ document: repris });
 
     const id = crypto.randomUUID();
     const path = `signatures/${req.activeCampingId}/${id}.pdf`;
@@ -370,6 +384,10 @@ router.post('/:id/signer-papier', requireRole('admin', 'gestionnaire'), upload.s
       .eq('camping_id', req.activeCampingId).eq('id', c.id);
     if (error) throw error;
 
+    // La demande en ligne n'a plus d'objet : son lien est fermé, les rappels s'arrêtent.
+    await supabase.from('documents_signature').update({ statut: 'annule', jeton: null })
+      .eq('camping_id', req.activeCampingId).eq('contrat_id', c.id).in('statut', ['brouillon', 'envoye']);
+
     await writeAudit(req, { action: 'contrat.signature-papier', entite: 'contrats', entite_id: c.id,
       apres: { numero: c.numero, scan_joint: scan } });
     res.json({ ok: true, scan_joint: scan });
@@ -404,23 +422,36 @@ router.post('/:id/regenerer-pdf', requireRole('admin', 'gestionnaire'), async (r
   }
 });
 
-// ---------- DELETE : brouillons uniquement ----------
-// Un contrat emis ou signe est une piece : il se resilie, il ne s'efface pas.
+// ---------- DELETE : contrats ni envoyés ni signés ----------
+// Un contrat signé est une pièce : il se résilie, il ne s'efface pas. Un contrat
+// chez le résident s'annule d'abord dans Signatures.
 router.delete('/:id', requireRole('admin', 'gestionnaire'), async (req, res) => {
   try {
     const { data: c } = await supabase.from('contrats').select('id,numero,statut,pdf_path')
       .eq('camping_id', req.activeCampingId).eq('id', req.params.id).maybeSingle();
     if (!c) return res.status(404).json({ error: 'Contrat introuvable' });
-    if (c.statut !== 'brouillon') {
-      return res.status(409).json({
-        error: 'Seul un brouillon peut être supprimé. Un contrat émis ou signé se résilie.'
-      });
+    if (!['brouillon', 'emis'].includes(c.statut)) {
+      return res.status(409).json({ error: 'Un contrat signé ne se supprime pas : il se résilie.' });
+    }
+    const { data: docs, error: eDocs } = await supabase.from('documents_signature').select('id,statut,storage_path')
+      .eq('camping_id', req.activeCampingId).eq('contrat_id', c.id);
+    if (eDocs) throw eDocs;
+    if ((docs || []).some((d) => d.statut === 'signe')) return res.status(409).json({ error: 'Un contrat signé ne se supprime pas : il se résilie.' });
+    if ((docs || []).some((d) => d.statut === 'envoye')) {
+      return res.status(409).json({ error: 'Ce contrat est chez le résident. Annulez d’abord son envoi dans Signatures.' });
     }
 
-    if (c.pdf_path) await removeDocument(c.pdf_path).catch(() => {});
-    const { error } = await supabase.from('contrats').delete()
-      .eq('camping_id', req.activeCampingId).eq('id', c.id);
+    // La condition sur le statut couvre une signature arrivée à l'instant.
+    const { data: ote, error } = await supabase.from('contrats').delete()
+      .eq('camping_id', req.activeCampingId).eq('id', c.id).in('statut', ['brouillon', 'emis']).select('id');
     if (error) throw error;
+    if (!ote || !ote.length) return res.status(409).json({ error: 'Ce contrat vient de changer. Rechargez la page.' });
+    if (c.pdf_path) await removeDocument(c.pdf_path).catch(() => {});
+    // Demandes de signature jamais envoyées : elles partent avec le contrat.
+    for (const d of (docs || []).filter((x) => x.statut === 'brouillon')) {
+      await supabase.from('documents_signature').delete().eq('id', d.id).eq('statut', 'brouillon');
+      if (d.storage_path) await removeDocument(d.storage_path).catch(() => {});
+    }
 
     await writeAudit(req, { action: 'delete', entite: 'contrats', entite_id: c.id,
       avant: { numero: c.numero, statut: c.statut } });
