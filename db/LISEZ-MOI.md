@@ -27,6 +27,7 @@ Exécuter dans l'ordre numérique, dans Supabase → SQL Editor.
 | `20_emails_residents` | adresses e-mail des résidents en minuscules et sans espaces (connexion au portail) |
 | `21_salaries` | rôle « salarie », produits vendus par l'équipe, ventes (cahier de suivi, hors comptabilité), mouvements de stock, messages camping ↔ salarié |
 | `28_ventes_plus_tard` | ventes de l'équipe « paiement plus tard » : nouveau mode, date et auteur de l'encaissement |
+| `29_ventes_facture` | lien entre une vente « paiement plus tard » et la prestation portée sur la facture du résident |
 
 En gras : reconstitués le 23 août 2026 depuis le schéma réel de la base.
 

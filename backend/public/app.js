@@ -2477,7 +2477,7 @@ async function vueResidents() {
 
 /* ---------- Fiche client (pleine page) ---------- */
 async function vueFicheClient(id) {
-  const [{ resident: r, emplacement, documents }, { factures }, { reglements }, presRes, synRes, msgRes, cfgRes, ctrRes, absRes] = await Promise.all([
+  const [{ resident: r, emplacement, documents }, { factures }, { reglements }, presRes, synRes, msgRes, cfgRes, ctrRes, absRes, achRes] = await Promise.all([
     api('/api/residents/' + id),
     api('/api/factures?resident_id=' + id + exQSand()),
     api('/api/reglements?resident_id=' + id + exQSand()),
@@ -2487,7 +2487,9 @@ async function vueFicheClient(id) {
     api('/api/factures/config/' + id).catch(() => ({ facturation: {} })),
     api('/api/contrats?resident_id=' + id).catch(() => ({ contrats: [] })),
     api('/api/absences?resident_id=' + id).catch(() => ({ absences: [] })),
+    MES_DROITS.equipe ? api('/api/equipe/ventes?resident_id=' + id).catch(() => ({ ventes: [] })) : { ventes: [] },
   ]);
+  const achats = achRes.ventes || [];
   const absRappels = (absRes.absences || []).filter((a) => a.a_reporter || a.statut === 'envoyee');
   const lesContrats = (ctrRes.contrats || []).filter((c) => c.statut !== 'annule');
   // Sans montant propre : le tarif du camping (selon le foyer) s'applique.
@@ -2642,6 +2644,9 @@ async function vueFicheClient(id) {
           </div>
         </div>`}
       </div>
+      ${MES_DROITS.equipe ? `<div class="card" style="margin-top:16px"><h2>Achats au camping</h2>
+        <div class="muted" style="margin:-6px 0 10px">Ventes enregistrées par l’équipe. Un article à payer plus tard s’ajoute à la facture du résident ; « Encaisser » l’en retire.</div>
+        ${eqTableVentes(achats, { acheteur: false, encaisser: true, vide: 'Aucun achat enregistré.' })}</div>` : ''}
     </section>
 
     <section data-panel="factures">
@@ -9097,11 +9102,11 @@ window.caisseValider = async function () {
   if (!c) { toast('Choisissez l’acheteur : tapez son nom ou sa parcelle, puis touchez-le dans la liste.', true); $('#caisse-cherche')?.focus(); return; }
   const btn = $('#caisse-ok'); if (btn) btn.disabled = true;
   try {
-    await api('/api/equipe/ventes', { method: 'POST', body: {
+    const { sur_facture: surFacture } = await api('/api/equipe/ventes', { method: 'POST', body: {
       produit_id: p.id, quantite: CAISSE.qte, mode_paiement: CAISSE.mode,
       resident_id: c.id, client: c.id ? null : c.nom, note: f.get('note') || null,
     } });
-    toast(`Vente enregistrée : ${CAISSE.qte} × ${p.nom}${CAISSE.mode === 'plus_tard' ? ' — à encaisser plus tard' : ''}`);
+    toast(`Vente enregistrée : ${CAISSE.qte} × ${p.nom}${CAISSE.mode === 'plus_tard' ? (surFacture ? ' — ajoutée à la facture du résident' : ' — à encaisser plus tard') : ''}`);
     if (CAISSE.mode === 'plus_tard') CAISSE.mode = 'especes';   // jamais repris par erreur à la vente suivante
     CAISSE.sel = null; CAISSE.qte = 1;
     route();
@@ -9116,13 +9121,14 @@ window.annulerVenteEquipe = async (id, libelle) => {
 };
 
 /* Ventes « paiement plus tard » pas encore réglées, les plus anciennes d'abord. */
+const EQ_FACTURATION = { prevue: 'sera sur sa prochaine facture', brouillon: 'sur sa facture en préparation' };
 function eqCarteDues(dues, { vendeur = true } = {}) {
   if (!dues.length) return '';
   const total = dues.reduce((s, v) => s + Number(v.montant), 0);
   return `<div class="card" style="margin-top:18px"><h2>Paiements à recevoir</h2>
     <div class="muted" style="margin:-6px 0 6px">${dues.length} vente${dues.length > 1 ? 's' : ''} · ${eur(total)}</div>
     ${dues.map((v) => `<div class="eq-due"><div><strong>${esc(v.resident_nom || v.client || 'Acheteur non précisé')}</strong>
-      <div class="muted">${v.quantite} × ${esc(v.produit_nom)} · ${eqHeure(v.created_at)}${vendeur ? ` · par ${esc(v.vendeur_nom)}` : ''}</div>${v.note ? `<div class="muted">${esc(v.note)}</div>` : ''}</div>
+      <div class="muted">${v.quantite} × ${esc(v.produit_nom)} · ${eqHeure(v.created_at)}${vendeur ? ` · par ${esc(v.vendeur_nom)}` : ''}</div>${EQ_FACTURATION[v.facturation] ? `<div class="muted">${EQ_FACTURATION[v.facturation]}</div>` : ''}${v.note ? `<div class="muted">${esc(v.note)}</div>` : ''}</div>
       <div class="eq-due-fin"><strong>${eur(v.montant)}</strong>
         <button class="btn btn-primary btn-sm" data-act="encaisserVenteEquipe" data-a1="${v.id}" data-a2="${esc(`${v.resident_nom || v.client || ''} — ${v.quantite} × ${v.produit_nom} — ${eur(v.montant)}`)}">Encaisser</button></div></div>`).join('')}
   </div>`;
@@ -9146,19 +9152,19 @@ window.encaisserVenteEquipe = (id, libelle) => {
   });
 };
 
-function eqTableVentes(ventes, { vendeur = true } = {}) {
-  if (!ventes.length) return '<p class="muted">Aucune vente.</p>';
+function eqTableVentes(ventes, { vendeur = true, acheteur = true, encaisser = false, vide = 'Aucune vente.' } = {}) {
+  if (!ventes.length) return `<p class="muted">${vide}</p>`;
   return `<div style="overflow-x:auto"><table class="eq-table"><thead><tr><th>Date</th>${vendeur ? '<th>Salarié</th>' : ''}
-    <th>Produit</th><th class="right">Qté</th><th class="right">Montant</th><th>Paiement</th><th>Acheteur</th><th></th></tr></thead><tbody>
+    <th>Produit</th><th class="right">Qté</th><th class="right">Montant</th><th>Paiement</th>${acheteur ? '<th>Acheteur</th>' : ''}<th></th></tr></thead><tbody>
     ${ventes.map((v) => `<tr class="${v.annulee_at ? 'eq-annulee' : ''}">
       <td>${eqHeure(v.created_at)}</td>${vendeur ? `<td>${esc(v.vendeur_nom)}</td>` : ''}
       <td>${esc(v.produit_nom)}${v.note ? `<div class="muted" style="font-size:12px">${esc(v.note)}</div>` : ''}</td>
       <td class="right">${v.quantite}</td><td class="right">${eur(v.montant)}</td>
-      <td>${v.mode_paiement === 'plus_tard' ? '<span class="eq-stock-bas">À payer</span>' : EQ_MODES[v.mode_paiement] || esc(v.mode_paiement)}${v.payee_at ? `<div class="muted" style="font-size:12px">payé le ${eqHeure(v.payee_at)}</div>` : ''}</td>
-      <td>${esc(v.resident_nom || v.client || '—')}</td>
+      <td>${v.facturation === 'facturee' ? `Sur facture${v.facture_numero ? ` ${esc(v.facture_numero)}` : ''}` : v.mode_paiement === 'plus_tard' ? `<span class="eq-stock-bas">À payer</span>${EQ_FACTURATION[v.facturation] ? `<div class="muted" style="font-size:12px">${EQ_FACTURATION[v.facturation]}</div>` : ''}` : EQ_MODES[v.mode_paiement] || esc(v.mode_paiement)}${v.payee_at ? `<div class="muted" style="font-size:12px">payé le ${eqHeure(v.payee_at)}</div>` : ''}</td>
+      ${acheteur ? `<td>${esc(v.resident_nom || v.client || '—')}</td>` : ''}
       <td class="right">${v.annulee_at
         ? `<span class="etiq" title="Annulée par ${esc(v.annulee_par_nom || '')} le ${eqHeure(v.annulee_at)}">annulée</span>`
-        : (v.annulable ? `<button class="btn btn-ghost btn-sm" data-act="annulerVenteEquipe" data-a1="${v.id}" data-a2="${esc(`${v.quantite} × ${v.produit_nom}`)}">Annuler</button>` : '')}</td>
+        : (encaisser && v.encaissable ? `<button class="btn btn-primary btn-sm" data-act="encaisserVenteEquipe" data-a1="${v.id}" data-a2="${esc(`${v.quantite} × ${v.produit_nom} — ${eur(v.montant)}`)}">Encaisser</button> ` : '') + (v.annulable ? `<button class="btn btn-ghost btn-sm" data-act="annulerVenteEquipe" data-a1="${v.id}" data-a2="${esc(`${v.quantite} × ${v.produit_nom}`)}">Annuler</button>` : '')}</td>
     </tr>`).join('')}</tbody></table></div>`;
 }
 
@@ -9226,7 +9232,7 @@ async function vueEquipe() {
 
   $('#main').innerHTML = `
     <div class="page-head"><div><h1>Ventes de l’équipe</h1>
-      <div class="muted" style="font-size:13.5px;margin-top:4px">Cahier de suivi : qui a vendu quoi, quand, combien. Ces ventes ne sont ni facturées ni comptabilisées.</div></div>
+      <div class="muted" style="font-size:13.5px;margin-top:4px">Cahier de suivi : qui a vendu quoi, quand, combien. Seuls les paiements plus tard des résidents vont sur leur facture ; le reste n’est ni facturé ni comptabilisé.</div></div>
       <div class="toolbar"><button class="btn btn-primary" data-act="allerA" data-a1="#/caisse">Enregistrer une vente</button></div></div>
     <div class="eq-filtres">
       ${sel('periode', EQ_F.periode, [['jour', 'Aujourd’hui'], ['7j', '7 derniers jours'], ['mois', 'Ce mois-ci'], ['tout', 'Tout']])}

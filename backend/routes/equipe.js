@@ -8,13 +8,16 @@
 //     et ses propres ventes, écrit au camping. middleware/auth.js lui ferme
 //     tout le reste de l'API.
 //
-//  Une vente est un CAHIER DE SUIVI, pas un encaissement : rien ne part en
-//  facture, au journal fiscal ni en comptabilité.
+//  Une vente payée est un CAHIER DE SUIVI, pas un encaissement : rien ne part
+//  en facture, au journal fiscal ni en comptabilité. Seule exception : une
+//  vente « paiement plus tard » à un résident, portée sur sa facture
+//  (lib/ventes-facture.js).
 // ============================================================
 const express = require('express');
 const { supabase } = require('../lib/supabase');
 const { writeAudit } = require('../lib/audit');
 const { creerNotifsStaff } = require('../lib/notifications');
+const { porterSurFacture, retirerDeLaFacture, remettreSurFacture, etatsFacturation } = require('../lib/ventes-facture');
 const { auth, campingScope, droitsEffectifs } = require('../middleware/auth');
 
 const router = express.Router();
@@ -23,6 +26,7 @@ router.use(auth, campingScope);
 const MODES_RECUS = ['especes', 'carte', 'cheque', 'autre'];
 const MODES = [...MODES_RECUS, 'plus_tard'];   // plus_tard : db/28
 const LIBELLES_MODES = { especes: 'espèces', carte: 'carte', cheque: 'chèque', autre: 'autre paiement', plus_tard: 'à payer plus tard' };
+const DEJA_FACTUREE = 'Cet article est déjà sur une facture du résident : enregistrez le paiement sur la facture.';
 const r2 = (n) => Math.round(Number(n || 0) * 100) / 100;
 
 const estSalarie = (req) => req.activeRole === 'salarie';
@@ -178,12 +182,13 @@ async function nomsUtilisateurs(ids) {
   return out;
 }
 
-// GET /api/equipe/ventes?du=AAAA-MM-JJ&au=AAAA-MM-JJ&vendeur_id=&produit_id=
+// GET /api/equipe/ventes?du=AAAA-MM-JJ&au=AAAA-MM-JJ&vendeur_id=&produit_id=&resident_id=
 // Le salarié ne voit que ses ventes. Totaux hors ventes annulées.
 //   - montant, quantite, par_produit : ce qui a été VENDU dans la période ;
 //   - par_mode, especes : l'argent REÇU dans la période, au nom de qui l'a
 //     reçu (une vente « plus tard » compte le jour où elle est payée) ;
-//   - a_encaisser : toutes les ventes pas encore payées, sans limite de date.
+//   - a_encaisser : toutes les ventes pas encore payées, sans limite de date,
+//     sauf celles d'une facture émise (elles se règlent avec elle).
 router.get('/ventes', gestionOuSalarie, async (req, res) => {
   try {
     const personne = estSalarie(req) ? req.user.uid : (req.query.vendeur_id || null);
@@ -191,6 +196,7 @@ router.get('/ventes', gestionOuSalarie, async (req, res) => {
       let q = supabase.from('equipe_ventes').select('*').eq('camping_id', req.activeCampingId);
       if (personne) q = q.eq(colonnePersonne, personne);
       if (req.query.produit_id) q = q.eq('produit_id', req.query.produit_id);
+      if (req.query.resident_id) q = q.eq('resident_id', req.query.resident_id);
       return q;
     };
     const jour = /^\d{4}-\d{2}-\d{2}$/;
@@ -216,7 +222,9 @@ router.get('/ventes', gestionOuSalarie, async (req, res) => {
     if (dues.error) throw dues.error;
     const ventes = vendues.data || [];
     const encaissees = payees.data || [];
-    const aEncaisser = dues.data || [];
+    const etats = await etatsFacturation(req.activeCampingId, [...ventes, ...(dues.data || [])]);
+    const etatDe = (v) => (v.mode_paiement === 'plus_tard' && !v.annulee_at && etats[v.prestation_id]) || null;
+    const aEncaisser = (dues.data || []).filter((v) => etatDe(v)?.etat !== 'facturee');
 
     const toutes = [...ventes, ...encaissees, ...aEncaisser];
     const noms = await nomsUtilisateurs(toutes.flatMap((v) => [v.vendeur_id, v.annulee_par, v.payee_par]));
@@ -240,8 +248,10 @@ router.get('/ventes', gestionOuSalarie, async (req, res) => {
       annulee_par_nom: v.annulee_par ? (noms[v.annulee_par] || '—') : null,
       payee_par_nom: v.payee_par ? (noms[v.payee_par] || '—') : null,
       resident_nom: v.resident_id ? (residents[v.resident_id] || 'Résident') : null,
-      annulable: !v.annulee_at && (estGestion(req) || (v.vendeur_id === req.user.uid && v.created_at >= debutJour)),
-      encaissable: !v.annulee_at && v.mode_paiement === 'plus_tard',
+      facturation: etatDe(v)?.etat || null,
+      facture_numero: estGestion(req) ? (etatDe(v)?.numero || null) : null,
+      annulable: !v.annulee_at && etatDe(v)?.etat !== 'facturee' && (estGestion(req) || (v.vendeur_id === req.user.uid && v.created_at >= debutJour)),
+      encaissable: !v.annulee_at && v.mode_paiement === 'plus_tard' && etatDe(v)?.etat !== 'facturee',
     });
     for (const v of ventes) {
       if (v.annulee_at) continue;
@@ -310,6 +320,9 @@ router.post('/ventes', gestionOuSalarie, async (req, res) => {
   const vente = Array.isArray(data) ? data[0] : data;
   await writeAudit(req, { action: 'create', entite: 'equipe_ventes', entite_id: vente?.id, apres: vente });
 
+  // À payer plus tard par un résident : portée sur sa prochaine facture.
+  const surFacture = vente?.mode_paiement === 'plus_tard' && await porterSurFacture(req.activeCampingId, vente);
+
   // Vente d'un salarié : la gestion est prévenue (best-effort).
   if (estSalarie(req) && vente) {
     try {
@@ -322,7 +335,7 @@ router.post('/ventes', gestionOuSalarie, async (req, res) => {
       const montant = Number(vente.montant).toLocaleString('fr-FR', { style: 'currency', currency: 'EUR' });
       creerNotifsStaff(req.activeCampingId, { type: 'vente_equipe',
         titre: `Vente de ${noms[req.user.uid] || 'un salarié'} : ${vente.quantite} × ${vente.produit_nom}`,
-        corps: [montant, LIBELLES_MODES[vente.mode_paiement], acheteur].filter(Boolean).join(' · '),
+        corps: [montant, LIBELLES_MODES[vente.mode_paiement], acheteur, surFacture ? 'ajouté à sa facture' : null].filter(Boolean).join(' · '),
         entite: 'equipe_vente', entite_id: vente.id, lien: '#/equipe', perm: 'equipe' });
     } catch { /* notification facultative */ }
   }
@@ -336,13 +349,13 @@ router.post('/ventes', gestionOuSalarie, async (req, res) => {
         corps: `Il reste ${p.stock} en stock.`, lien: '#/stock', perm: 'equipe' });
     }
   } catch { /* notification facultative */ }
-  res.status(201).json({ vente });
+  res.status(201).json({ vente, sur_facture: !!surFacture });
 });
 
 // POST /api/equipe/ventes/:id/annuler
 // Le salarié : sa propre vente, le jour même. La gestion : toute vente.
 router.post('/ventes/:id/annuler', gestionOuSalarie, async (req, res) => {
-  const { data: v } = await supabase.from('equipe_ventes').select('id,vendeur_id,created_at,annulee_at')
+  const { data: v } = await supabase.from('equipe_ventes').select('*')
     .eq('camping_id', req.activeCampingId).eq('id', req.params.id).maybeSingle();
   if (!v) return res.status(404).json({ error: 'Vente introuvable.' });
   if (!estGestion(req)) {
@@ -351,10 +364,19 @@ router.post('/ventes/:id/annuler', gestionOuSalarie, async (req, res) => {
       return res.status(403).json({ error: 'Une vente d’un jour précédent ne peut être annulée que par le camping.' });
     }
   }
+  let retrait = { ok: true, annulee: null };
+  if (!v.annulee_at) {
+    try { retrait = await retirerDeLaFacture(req.activeCampingId, v); }
+    catch (e) { console.error('[equipe:annuler]', e.message); return res.status(500).json({ error: 'Erreur serveur' }); }
+    if (!retrait.ok) return res.status(409).json({ error: DEJA_FACTUREE });
+  }
   const { data, error } = await supabase.rpc('equipe_annuler_vente', {
     p_camping: req.activeCampingId, p_vente: req.params.id, p_user: req.user.uid,
   });
-  if (error) return erreurSql(res, error, 'annuler');
+  if (error) {
+    if (!/deja_annulee/.test(error.message || '')) await remettreSurFacture(req.activeCampingId, retrait.annulee);
+    return erreurSql(res, error, 'annuler');
+  }
   const vente = Array.isArray(data) ? data[0] : data;
   await writeAudit(req, { action: 'update', entite: 'equipe_ventes', entite_id: req.params.id, avant: v, apres: vente });
   res.json({ vente });
@@ -372,13 +394,17 @@ router.post('/ventes/:id/encaisser', gestionOuSalarie, async (req, res) => {
     if (!estGestion(req) && v.vendeur_id !== req.user.uid) {
       return res.status(403).json({ error: 'Vous ne pouvez encaisser que vos propres ventes.' });
     }
+    if (v.annulee_at || v.mode_paiement !== 'plus_tard') return res.status(409).json({ error: 'Cette vente est déjà payée ou annulée.' });
+    // D'abord la retirer de la facture à venir : jamais encaissée et facturée à la fois.
+    const retrait = await retirerDeLaFacture(req.activeCampingId, v);
+    if (!retrait.ok) return res.status(409).json({ error: DEJA_FACTUREE });
     // Les conditions sont dans la mise à jour : deux encaissements simultanés
     // ne peuvent pas passer tous les deux, ni une vente annulée entre-temps.
     const { data: vente, error } = await supabase.from('equipe_ventes')
       .update({ mode_paiement: mode, payee_at: new Date().toISOString(), payee_par: req.user.uid })
       .eq('camping_id', req.activeCampingId).eq('id', req.params.id)
       .eq('mode_paiement', 'plus_tard').is('annulee_at', null).select().maybeSingle();
-    if (error) throw error;
+    if (error) { await remettreSurFacture(req.activeCampingId, retrait.annulee); throw error; }
     if (!vente) return res.status(409).json({ error: 'Cette vente est déjà payée ou annulée.' });
     await writeAudit(req, { action: 'update', entite: 'equipe_ventes', entite_id: v.id, avant: v, apres: vente });
     res.json({ vente });
