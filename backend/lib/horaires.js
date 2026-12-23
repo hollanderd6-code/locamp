@@ -14,7 +14,7 @@
 // ============================================================
 const { supabase } = require('./supabase');
 
-const TYPES_MESSAGES = ['nouveau_message', 'message_salarie', 'message_equipe'];
+const TYPES_MESSAGES = ['nouveau_message', 'message_salarie', 'message_equipe', 'nouvel_email'];
 const FORMAT = /^([01]\d|2[0-3]):([0-5]\d)$/;
 
 function minutes(hhmm) {

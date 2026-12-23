@@ -668,7 +668,7 @@ function chargerPdfJs() {
   });
 }
 
-const routes = { dashboard: vueDashboard, carte: vueCarte, residents: vueResidents, emplacements: vueEmplacements, contrats: vueContrats, factures: vueFactures, reglements: vueReglements, impayes: vueImpayes, compteurs: vueCompteurs, messagerie: vueMessagerie, compta: vueCompta, banque: vueBanque, remises: vueRemises, absences: vueAbsences, signatures: vueSignatures, parametres: vueParametres, administration: vueAdministration,
+const routes = { dashboard: vueDashboard, carte: vueCarte, residents: vueResidents, emplacements: vueEmplacements, contrats: vueContrats, factures: vueFactures, reglements: vueReglements, impayes: vueImpayes, compteurs: vueCompteurs, messagerie: vueMessagerie, emails: vueEmails, compta: vueCompta, banque: vueBanque, remises: vueRemises, absences: vueAbsences, signatures: vueSignatures, parametres: vueParametres, administration: vueAdministration,
   equipe: vueEquipe, stock: vueStock, 'equipe-messages': vueEquipeMessages, salaries: vueSalaries, caisse: vueCaisse, 'mes-messages': vueMesMessages };
 /* ---- Menu a 8 entrees ----
    Chaque entree du menu regroupe des ecrans voisins, presentes en onglets
@@ -679,17 +679,28 @@ const GROUPES_NAV = {
   residents: [['residents', 'Résidents'], ['contrats', 'Contrats'], ['signatures', 'Signatures']],
   factures: [['factures', 'Factures'], ['reglements', 'Règlements'], ['remises', 'Remises en banque'], ['impayes', 'Impayés'], ['absences', 'Absences']],
   parametres: [['parametres', 'Camping'], ['administration', 'Utilisateurs', 'admin']],
+  messagerie: [['messagerie', 'Résidents'], ['emails', 'E-mails', 'messagerie']],
   compta: [['compta', 'Compta & TVA'], ['banque', 'Rapprochement bancaire']],
   equipe: [['equipe', 'Ventes'], ['stock', 'Stock'], ['equipe-messages', 'Messages'], ['salaries', 'Salariés']],
 };
+/* Dans les apps, l'onglet Messagerie est un écran natif qui masquerait la page
+   des e-mails : elle s'y range sous Réglages (onglet « Plus »). */
+const emailsSousReglages = () => !!window.LOCAMP_NATIF || document.documentElement.classList.contains('natif');
+function ecransDuGroupe(g) {
+  const ecrans = GROUPES_NAV[g];
+  if (!ecrans || !emailsSousReglages()) return ecrans;
+  if (g === 'messagerie') return null;
+  return g === 'parametres' ? [...ecrans, ['emails', 'E-mails', 'messagerie']] : ecrans;
+}
 function groupeNav(name) {
+  if (name === 'emails' && emailsSousReglages()) return 'parametres';
   for (const [g, ecrans] of Object.entries(GROUPES_NAV)) {
     if (ecrans.some(([e]) => e === name)) return g;
   }
   return name;
 }
 function htmlSousNav(name) {
-  const ecrans = GROUPES_NAV[groupeNav(name)];
+  const ecrans = ecransDuGroupe(groupeNav(name));
   if (!ecrans) return '';
   const nImp = ($('#nav-imp-badge')?.textContent || '').trim();
   return `<nav class="sous-nav" aria-label="Sous-navigation">${ecrans
@@ -730,7 +741,7 @@ function route() {
   }
   const groupe = groupeNav(name);
   document.querySelectorAll('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === groupe));
-  _sousNavEcran = (GROUPES_NAV[groupe] && !(name === 'residents' && param)) ? name : null;
+  _sousNavEcran = (ecransDuGroupe(groupe) && !(name === 'residents' && param)) ? name : null;
   ($('#main').innerHTML = '<p class="muted">Chargement…</p>');
   const fn = (name === 'residents' && param) ? () => vueFicheClient(param) : (routes[name] || vueDashboard);
   fn().catch((e) => { $('#main').innerHTML = `<p class="form-error">${esc(e.message)}</p>`; });
@@ -4471,6 +4482,285 @@ async function vueMessagerie() {
   majListeConversations();
   await chargerFil();
 }
+
+/* ---------- E-mails du camping (boîte OVH, routes/emails.js) ---------- */
+const EM_DOSSIERS = [['reception', 'Réception'], ['envoyes', 'Envoyés'], ['indesirables', 'Indésirables'], ['corbeille', 'Corbeille']];
+let EM = { compte: null, dossier: 'reception', q: '', emails: [], residents: {}, suite: null, total: 0, sel: null, email: null, demande: 0 };
+
+const emNom = (p) => (p ? (p.nom || p.adresse) : '—');
+function emDate(iso, long = false) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (long) return d.toLocaleString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  return d.toDateString() === new Date().toDateString() ? d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })
+    : d.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: d.getFullYear() === new Date().getFullYear() ? undefined : '2-digit' });
+}
+const emTaille = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1).replace('.', ',')} Mo` : `${Math.max(1, Math.round((n || 0) / 1024))} Ko`);
+const emResident = (p, residents) => {
+  const r = p && residents[p.adresse];
+  return r ? `<a class="etiq vert" href="#/residents/${r.id}">${r.emplacement ? esc(r.emplacement) + ' · ' : ''}${esc(r.nom)}</a>` : '';
+};
+
+async function vueEmails() {
+  const { compte, migration } = await api('/api/emails/compte');
+  EM = { compte, dossier: 'reception', q: '', emails: [], residents: {}, suite: null, total: 0, sel: null, email: null, demande: EM.demande + 1 };
+  const tete = (actions, sous) => `<div class="page-head"><div><h1>E-mails</h1><div class="muted" style="font-size:13.5px;margin-top:4px">${sous}</div></div><div class="toolbar">${actions}</div></div>`;
+  if (!compte || compte.statut === 'erreur') {
+    const refus = compte && compte.statut === 'erreur';
+    $('#main').innerHTML = tete('', refus ? esc(compte.adresse) : 'La boîte e-mail du camping, dans Locamp.') + `<div class="card" style="max-width:640px">
+      <h2>${refus ? 'La boîte est à reconnecter' : 'Connecter la boîte du camping'}</h2>
+      ${migration ? '<p class="form-error">La base n’est pas prête : exécutez db/30_emails_campings.sql dans Supabase.</p>'
+        : `<p style="margin:0 0 14px">${refus ? 'OVH refuse le mot de passe enregistré. Il a peut-être été changé.'
+          : 'Lisez et envoyez les e-mails de l’adresse OVH du camping sans quitter Locamp. Les e-mails restent chez OVH : vous les retrouvez aussi dans votre messagerie habituelle.'}</p>
+        ${MES_DROITS.admin ? `<button class="btn btn-primary" data-act="reglerEmails">${refus ? 'Reconnecter' : 'Connecter la boîte'}</button>` : '<p class="muted">Demandez à un administrateur du camping de la connecter.</p>'}`}</div>`;
+    return;
+  }
+  $('#main').innerHTML = tete(`${MES_DROITS.admin ? '<button class="btn btn-ghost" data-act="reglerEmails">Régler la boîte</button>' : ''}
+      <button class="btn btn-primary" data-act="ecrireEmail">Nouvel e-mail</button>`, `${esc(compte.adresse)}<span id="em-nonlus"></span>`)
+    + `${compte.envoi_ok ? '' : `<div class="card em-alerte"><span>La lecture fonctionne, mais l’envoi n’a pas pu être vérifié.</span>${MES_DROITS.admin ? '<button class="btn btn-ghost btn-sm" data-act="essaiEnvoiEmails">Réessayer</button>' : ''}</div>`}
+    <div class="card em" id="em">
+      <div class="em-gauche">
+        <div class="em-outils">
+          <form data-act="chercherEmails" data-evt="submit"><input type="search" id="em-q" placeholder="Chercher un e-mail" aria-label="Chercher un e-mail" autocomplete="off"></form>
+          <div class="em-dossiers">${EM_DOSSIERS.map(([k, l]) => `<button data-act="dossierEmails" data-a1="${k}" class="${k === EM.dossier ? 'on' : ''}">${l}</button>`).join('')}</div>
+        </div>
+        <div id="em-liste" class="em-liste"></div>
+      </div>
+      <div id="em-lecture" class="em-lecture"></div>
+    </div>`;
+  emLecture();
+  $('#em-q').addEventListener('search', () => { if (!$('#em-q').value && EM.q) window.chercherEmails(); });
+  await emCharger();
+  emNonLus();
+}
+
+async function emNonLus() {
+  try {
+    const { total } = await api('/api/emails/non-lus');
+    const n = $('#em-nonlus'); if (n) n.textContent = total ? ` · ${total} non lu${total > 1 ? 's' : ''}` : ' · tout est lu';
+  } catch { /* facultatif */ }
+}
+
+async function emCharger(plus = false) {
+  const liste = $('#em-liste');
+  if (!liste) return;
+  const demande = ++EM.demande;   // une réponse en retard n'écrase pas la suivante
+  if (!plus) liste.innerHTML = '<p class="muted em-vide">Chargement…</p>';
+  try {
+    const qs = new URLSearchParams({ dossier: EM.dossier, ...(EM.q ? { q: EM.q } : {}), ...(plus && EM.suite ? { avant: EM.suite } : {}) });
+    const r = await api('/api/emails?' + qs);
+    if (demande !== EM.demande) return;
+    EM.emails = plus ? [...EM.emails, ...r.emails] : r.emails;
+    EM.residents = { ...(plus ? EM.residents : {}), ...r.residents };
+    EM.suite = r.suite; EM.total = r.total;
+    emListe();
+  } catch (e) {
+    if (demande !== EM.demande || !$('#em-liste')) return;
+    if (plus) { toast(e.message, true); emListe(); return; }
+    $('#em-liste').innerHTML = `<p class="form-error em-vide">${esc(e.message)}</p><p class="em-vide"><button class="btn btn-ghost btn-sm" data-act="rechargerEmails">Réessayer</button></p>`;
+  }
+}
+
+function emListe() {
+  const envoyes = EM.dossier === 'envoyes';
+  const box = $('#em-liste'); if (!box) return;
+  box.innerHTML = EM.emails.length ? EM.emails.map((m) => {
+    const p = envoyes ? m.a[0] : m.de;
+    const r = p && EM.residents[p.adresse];
+    return `<button class="em-ligne${m.lu ? '' : ' nonlu'}${m.uid === EM.sel ? ' on' : ''}" data-act="ouvrirEmail" data-a1="${m.uid}">
+      <span class="em-l1"><span class="em-qui">${envoyes ? 'À ' : ''}${esc(r ? r.nom : emNom(p))}${envoyes && m.a.length > 1 ? ` +${m.a.length - 1}` : ''}</span><span class="em-quand">${emDate(m.date)}</span></span>
+      <span class="em-objet">${m.lu ? '' : '<span class="em-point" aria-label="Non lu"></span>'}${esc(m.objet || '(sans objet)')}</span>
+      ${r || m.piece_jointe || m.repondu ? `<span class="em-infos">${[r && r.emplacement ? 'Parcelle ' + esc(r.emplacement) : r ? 'Résident' : '', m.piece_jointe ? 'Pièce jointe' : '', m.repondu ? 'Répondu' : ''].filter(Boolean).join(' · ')}</span>` : ''}
+    </button>`;
+  }).join('') + (EM.suite ? '<p class="em-vide"><button class="btn btn-ghost btn-sm" data-act="plusEmails">Voir plus</button></p>' : '')
+    : `<p class="muted em-vide">${EM.q ? 'Aucun e-mail trouvé.' : 'Aucun e-mail.'}</p>`;
+}
+
+window.dossierEmails = (d) => {
+  EM.dossier = d; EM.sel = null; EM.email = null;
+  document.querySelectorAll('.em-dossiers button').forEach((b) => b.classList.toggle('on', b.dataset.a1 === d));
+  emLecture(); emCharger();
+};
+window.chercherEmails = () => { EM.q = $('#em-q').value.trim(); EM.sel = null; EM.email = null; emLecture(); emCharger(); };
+window.rechargerEmails = () => emCharger();
+window.plusEmails = () => emCharger(true);
+window.fermerEmail = () => { EM.sel = null; EM.email = null; emLecture(); emListe(); };
+
+window.ouvrirEmail = async (uid) => {
+  uid = Number(uid);
+  EM.sel = uid; EM.email = null;
+  const dossier = EM.dossier;
+  emListe(); emLecture();
+  try {
+    const { email, residents } = await api(`/api/emails/${dossier}/${uid}`);
+    if (EM.sel !== uid || EM.dossier !== dossier) return;
+    EM.email = email; Object.assign(EM.residents, residents);
+    const l = EM.emails.find((m) => m.uid === uid);
+    if (l && !l.lu) { l.lu = true; emNonLus(); }
+    emListe(); emLecture();
+  } catch (e) {
+    if (EM.sel !== uid) return;
+    toast(e.message, true); window.fermerEmail();
+  }
+};
+
+/* Le contenu d'un e-mail vient de n'importe qui : il s'affiche dans un cadre
+   isolé, sans scripts ni formulaires, et sans charger d'images extérieures
+   (elles servent souvent à savoir si l'e-mail a été ouvert). */
+function emCadre(html) {
+  const f = document.createElement('iframe');
+  f.setAttribute('sandbox', 'allow-same-origin allow-popups allow-popups-to-escape-sandbox');
+  f.setAttribute('referrerpolicy', 'no-referrer');
+  f.title = 'Contenu de l’e-mail';
+  f.className = 'em-cadre';
+  const taille = () => { try { f.style.height = Math.min(20000, f.contentDocument.documentElement.scrollHeight + 4) + 'px'; } catch { /* cadre fermé */ } };
+  f.addEventListener('load', () => {
+    try {
+      f.contentDocument.querySelectorAll('a[href], area[href]').forEach((a) => {
+        if (!/^(https?:|mailto:|tel:)/i.test(a.getAttribute('href').trim())) { a.removeAttribute('href'); return; }
+        a.target = '_blank'; a.rel = 'noopener noreferrer';
+      });
+    } catch { /* cadre fermé */ }
+    taille(); setTimeout(taille, 400);
+  });
+  f.srcdoc = `<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+    <meta name="viewport" content="width=device-width"><style>body{margin:0;font:15px/1.5 -apple-system,Segoe UI,Roboto,Arial,sans-serif;color:#1b2420;overflow-wrap:anywhere}img{max-width:100%;height:auto}table{max-width:100%}</style></head><body>${html}</body></html>`;
+  return f;
+}
+
+function emLecture() {
+  const box = $('#em-lecture'); if (!box) return;
+  $('#em').classList.toggle('lecture', !!EM.sel);
+  const m = EM.email;
+  if (!m) { box.innerHTML = `<p class="muted em-vide">${EM.sel ? 'Ouverture…' : 'Choisissez un e-mail pour le lire.'}</p>`; return; }
+  const qui = m.dossier === 'envoyes' ? m.a[0] : m.de;
+  const autres = [...m.a, ...m.cc].filter((p) => p.adresse !== EM.compte.adresse);
+  box.innerHTML = `
+    <div class="em-barre"><button class="btn btn-ghost btn-sm em-retour" data-act="fermerEmail">← Liste</button>
+      <button class="btn btn-primary btn-sm" data-act="repondreEmail">Répondre</button>
+      ${m.dossier !== 'envoyes' && autres.length ? '<button class="btn btn-ghost btn-sm" data-act="repondreEmail" data-a1="tous">Répondre à tous</button>' : ''}
+      ${m.dossier === 'envoyes' ? '' : '<button class="btn btn-ghost btn-sm" data-act="nonLuEmail">Marquer non lu</button>'}
+      ${m.dossier === 'corbeille' || m.dossier === 'indesirables' ? '<button class="btn btn-ghost btn-sm" data-act="deplacerEmail" data-a1="reception">Remettre en réception</button>' : ''}
+      ${m.dossier === 'corbeille' ? '' : '<button class="btn btn-ghost btn-sm" data-act="deplacerEmail" data-a1="corbeille">Corbeille</button>'}</div>
+    <h2 class="em-titre">${esc(m.objet || '(sans objet)')}</h2>
+    <div class="em-entete"><div><strong>${esc(emNom(m.de))}</strong>${m.de && m.de.nom ? ` <span class="muted">${esc(m.de.adresse)}</span>` : ''} ${emResident(qui, EM.residents)}</div>
+      <div class="muted">À ${m.a.map((p) => esc(emNom(p))).join(', ') || '—'}${m.cc.length ? ` · Copie : ${m.cc.map((p) => esc(emNom(p))).join(', ')}` : ''}</div>
+      <div class="muted">${esc(emDate(m.date, true))}</div></div>
+    ${m.pieces.length ? `<div class="em-pieces">${m.pieces.map((p) => `<button class="btn btn-ghost btn-sm" data-act="pieceEmail" data-a1="${p.n}" data-num="1">${esc(p.nom)} <span class="muted">${emTaille(p.taille)}</span></button>`).join('')}</div>` : ''}
+    <div id="em-corps"></div>`;
+  if (m.html) {
+    if (/<img[^>]+src\s*=\s*["']?https?:/i.test(m.html)) $('#em-corps').innerHTML = '<p class="muted" style="font-size:12.5px;margin:0 0 10px">Les images venues d’Internet sont masquées, pour votre confidentialité.</p>';
+    $('#em-corps').appendChild(emCadre(m.html));
+  } else { const d = document.createElement('div'); d.className = 'em-texte'; d.textContent = m.texte || '(message vide)'; $('#em-corps').appendChild(d); }
+}
+
+window.pieceEmail = (n) => {
+  const m = EM.email; const p = m && m.pieces.find((x) => x.n === Number(n));
+  if (p) return telechargerExport(`/api/emails/${m.dossier}/${m.uid}/pieces/${p.n}`, p.nom);
+};
+window.nonLuEmail = async () => {
+  const m = EM.email; if (!m) return;
+  try {
+    await api(`/api/emails/${m.dossier}/${m.uid}/lu`, { method: 'POST', body: { lu: false } });
+    const l = EM.emails.find((x) => x.uid === m.uid); if (l) l.lu = false;
+    window.fermerEmail(); emNonLus();
+  } catch (e) { toast(e.message, true); }
+};
+window.deplacerEmail = async (vers) => {
+  const m = EM.email; if (!m) return;
+  try {
+    await api(`/api/emails/${m.dossier}/${m.uid}/deplacer`, { method: 'POST', body: { vers } });
+    EM.emails = EM.emails.filter((x) => x.uid !== m.uid);
+    toast(vers === 'corbeille' ? 'E-mail mis à la corbeille' : 'E-mail remis en réception');
+    window.fermerEmail(); emNonLus();
+  } catch (e) { toast(e.message, true); }
+};
+
+window.repondreEmail = (tous) => {
+  const m = EM.email; if (!m) return;
+  const envoye = m.dossier === 'envoyes';
+  const a = envoye ? m.a : [m.repondre_a].filter(Boolean);
+  const pris = new Set([EM.compte.adresse, ...a.map((p) => p.adresse)]);
+  const cc = tous === 'tous' ? [...m.a, ...m.cc].filter((p) => !pris.has(p.adresse)) : [];
+  let texte = m.texte;
+  if (!texte && m.html) texte = new DOMParser().parseFromString(m.html, 'text/html').body.textContent.replace(/\n\s*\n\s*\n+/g, '\n\n').trim();
+  window.ecrireEmail({ a: a.map((p) => p.adresse).join(', '), cc: cc.map((p) => p.adresse).join(', '),
+    objet: /^re\s*:/i.test(m.objet) ? m.objet : `Re: ${m.objet}`, origine: { dossier: m.dossier, uid: m.uid },
+    corps: `\n\n\nLe ${emDate(m.date, true)}, ${emNom(m.de)} a écrit :\n${String(texte || '').split('\n').map((l) => '> ' + l).join('\n')}` });
+};
+
+window.ecrireEmail = (o) => {
+  const v = (o && o.a !== undefined) ? o : { a: '', cc: '', objet: '', corps: '', origine: null };
+  openDrawer(`<h2>${v.origine ? 'Répondre' : 'Nouvel e-mail'}</h2>
+    <form id="f-email" class="form-grid" style="margin-top:14px">
+      <div class="full muted" style="font-size:13px">De : ${esc(EM.compte.nom ? `${EM.compte.nom} (${EM.compte.adresse})` : EM.compte.adresse)}</div>
+      <label class="full">À *<input name="a" required list="em-dest" autocomplete="off" autocapitalize="none" value="${esc(v.a)}" placeholder="Nom d’un résident ou adresse e-mail"></label>
+      <datalist id="em-dest"></datalist>
+      <label class="full">Copie<input name="cc" autocomplete="off" autocapitalize="none" value="${esc(v.cc)}" placeholder="Facultatif, séparer par des virgules"></label>
+      <label class="full">Objet<input name="objet" maxlength="250" value="${esc(v.objet)}"></label>
+      <label class="full">Message<textarea name="corps" rows="12" style="width:100%;resize:vertical"></textarea></label>
+      <label class="full">Pièces jointes<input type="file" name="fichiers" multiple></label>
+      <div class="full"><button class="btn btn-primary btn-block" id="em-envoyer">Envoyer</button></div>
+    </form>`);
+  const f = $('#f-email');
+  f.corps.value = v.corps;
+  if (v.origine) { f.corps.focus(); f.corps.setSelectionRange(0, 0); f.corps.scrollTop = 0; } else f.a.focus();
+  api('/api/emails/destinataires').then(({ destinataires }) => {
+    const d = $('#em-dest'); if (d) d.innerHTML = destinataires.map((r) => `<option value="${esc(`${r.nom.replace(/[<>,;]/g, ' ')} <${r.adresse}>`)}">`).join('');
+  }).catch(() => {});
+  f.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const objet = f.objet.value.trim();
+    if (!objet && !await askConfirm('Envoyer cet e-mail sans objet ?', { titre: 'Sans objet', ok: 'Envoyer' })) return;
+    const fd = new FormData();
+    fd.append('a', f.a.value); fd.append('cc', f.cc.value); fd.append('objet', objet); fd.append('corps', f.corps.value);
+    if (v.origine) { fd.append('dossier', v.origine.dossier); fd.append('uid', v.origine.uid); }
+    [...f.fichiers.files].forEach((x) => fd.append('fichiers', x));
+    const btn = $('#em-envoyer'); btn.disabled = true; btn.textContent = 'Envoi…';
+    try {
+      const r = await api('/api/emails/envoyer', { method: 'POST', body: fd });
+      closeDrawer(); toast(r.copie ? 'E-mail envoyé' : 'E-mail envoyé, mais sans copie dans Envoyés');
+      if (v.origine) { const l = EM.emails.find((x) => x.uid === v.origine.uid && EM.dossier === v.origine.dossier); if (l) { l.repondu = true; emListe(); } }
+      if (EM.dossier === 'envoyes') emCharger();
+    } catch (err) { toast(err.message, true); btn.disabled = false; btn.textContent = 'Envoyer'; }
+  });
+};
+
+window.reglerEmails = () => {
+  const c = EM.compte;
+  openDrawer(`<h2>Boîte e-mail du camping</h2>
+    <form id="f-boite" class="form-grid" style="margin-top:14px" autocomplete="off">
+      <label class="full">Adresse e-mail OVH *<input name="adresse" type="email" required autocapitalize="none" value="${esc(c?.adresse || '')}" placeholder="contact@votre-camping.fr"></label>
+      <label class="full">Mot de passe de cette adresse *<input name="mot_de_passe" type="password" required autocomplete="new-password"></label>
+      <p class="full muted" style="font-size:13px;margin:0">Celui que vous utilisez pour lire vos e-mails, pas celui de votre espace client OVH. Il est enregistré chiffré et n’est jamais affiché.</p>
+      <label class="full">Nom affiché aux destinataires<input name="nom" maxlength="120" value="${esc(c?.nom || (CAMPINGS.find((x) => x.camping_id === ACTIVE_CAMPING) || {}).nom || '')}"></label>
+      <details class="full"${c && c.serveur !== 'ssl0.ovh.net' ? ' open' : ''}><summary>Offre Email Pro ou Exchange</summary>
+        <label style="margin-top:10px">Serveur<input name="serveur" autocapitalize="none" value="${esc(c?.serveur || 'ssl0.ovh.net')}"></label>
+        <p class="muted" style="font-size:13px">Laissez ssl0.ovh.net pour une adresse OVH classique. Sinon, le nom est dans votre espace client OVH, par exemple pro1.mail.ovh.net.</p></details>
+      <div class="full"><button class="btn btn-primary btn-block" id="boite-ok">Vérifier et connecter</button></div>
+      ${c ? '<div class="full"><button type="button" class="btn btn-ghost btn-block" data-act="deconnecterEmails">Déconnecter cette boîte</button></div>' : ''}
+    </form>`);
+  $('#f-boite').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = $('#boite-ok'); btn.disabled = true; btn.textContent = 'Vérification…';
+    try {
+      const { compte } = await api('/api/emails/compte', { method: 'PUT', body: Object.fromEntries(new FormData(e.target)) });
+      closeDrawer(); toast(compte.envoi_ok ? 'Boîte connectée' : 'Boîte connectée en lecture ; envoi à vérifier'); route();
+    } catch (err) { toast(err.message, true); btn.disabled = false; btn.textContent = 'Vérifier et connecter'; }
+  });
+};
+window.deconnecterEmails = async () => {
+  if (!await askConfirm('Déconnecter cette boîte de Locamp ? Vos e-mails restent chez OVH.', { titre: 'Déconnecter la boîte', ok: 'Déconnecter' })) return;
+  try { await api('/api/emails/compte', { method: 'DELETE' }); closeDrawer(); toast('Boîte déconnectée'); route(); }
+  catch (e) { toast(e.message, true); }
+};
+window.essaiEnvoiEmails = async () => {
+  try {
+    const { envoi_ok } = await api('/api/emails/compte/essai-envoi', { method: 'POST' });
+    toast(envoi_ok ? 'L’envoi fonctionne' : 'L’envoi est toujours bloqué. Il l’est sur l’offre gratuite de Render, qui héberge Locamp.', !envoi_ok);
+    if (envoi_ok) route();
+  } catch (e) { toast(e.message, true); }
+};
 
 /* ---------- Compteurs (tournée de relevés) ---------- */
 let COMPTEUR_TYPE = 'elec';   // fluide affiché : 'elec' | 'eau'
@@ -8749,7 +9039,7 @@ boot();
     if (n.type === 'relance') { location.hash = '#/impayes'; return; }
     // Les autres : l'écran du message ou du stock, sinon le lien de la notification.
     const ecrans = { nouveau_message: '#/messagerie', message_equipe: '#/mes-messages',
-      message_salarie: '#/equipe-messages', stock_bas: '#/stock', paiement_recu: '#/impayes' };
+      message_salarie: '#/equipe-messages', nouvel_email: '#/emails', stock_bas: '#/stock', paiement_recu: '#/impayes' };
     const cible = ecrans[n.type] || n.lien || (n.entite === 'facture' ? '#/factures' : null);
     if (cible && location.hash !== cible) location.hash = cible;
   }

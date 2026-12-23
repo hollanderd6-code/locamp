@@ -30,6 +30,12 @@ router.post('/notifs-differees', async (req, res) => {
   catch (e) { res.status(500).json({ error: e.message }); }
 });
 
+// POST /api/cron/emails — nouveaux e-mails des campings -> notifications.
+router.post('/emails', async (req, res) => {
+  try { res.json(await require('../lib/boite-mail').releverTout()); }
+  catch (e) { res.status(500).json({ error: e.message }); }
+});
+
 // POST /api/cron/facturation-mensuelle  { periode? }
 router.post('/facturation-mensuelle', async (req, res) => {
   try {
@@ -106,7 +112,7 @@ router.post('/cloture-fiscale', async (req, res) => {
 /* POST /api/cron/tout
    Un seul Cron Job Render, toutes les 15 minutes, au lieu de cinq : la route
    regarde l'heure de Paris et lance ce qui est dû dans ce quart d'heure.
-     toutes les 15 min      notifications retenues
+     toutes les 15 min      notifications retenues, nouveaux e-mails des campings
      05:00                  clôture fiscale de la veille
      06:00 le 1er du mois   facturation mensuelle
      07:00                  relances (si activées dans le camping)
@@ -125,6 +131,7 @@ function tachesDues({ jour, h, m }) {
   if (debut && h === 6 && jour === 1) dues.push('facturation-mensuelle');
   if (debut && h === 7) dues.push('relances');
   if (debut && h === 8) dues.push('echeances');
+  dues.push('emails');   // en dernier : une boîte lente ne retarde pas le reste
   return dues;
 }
 router.post('/tout', async (req, res) => {

@@ -64,6 +64,7 @@ enum Configuration {
         if type == "nouveau_message" { return "messagerie" }
         if type == "message_equipe" { return "mes-messages" }
         if type == "message_salarie" { return "equipe-messages" }
+        if type == "nouvel_email" { return "emails" }
         if type == "stock_bas" { return "stock" }
         if type == "vente_equipe" { return "equipe" }
         if type == "relance" || type == "paiement_recu" { return "impayes" }
