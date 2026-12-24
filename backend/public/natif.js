@@ -85,10 +85,12 @@
 
     // Onglets secondaires (Plan / Emplacements, Factures / Reglements / Impayes...)
     let onglets = [];
-    const groupes = typeof GROUPES_NAV !== 'undefined' ? GROUPES_NAV : {};
-    if (groupes[groupe] && !(ecran === 'residents' && param)) {
+    // Même liste que le site dans l'app : e-mails et registres sous Réglages.
+    const ecransGroupe = typeof ecransDuGroupe === 'function' ? ecransDuGroupe(groupe, ecran)
+      : (typeof GROUPES_NAV !== 'undefined' ? GROUPES_NAV : {})[groupe];
+    if (ecransGroupe && !(ecran === 'residents' && param)) {
       const droits = typeof MES_DROITS !== 'undefined' ? MES_DROITS : {};
-      onglets = groupes[groupe]
+      onglets = ecransGroupe
         .filter(([, , droit]) => !droit || droits[droit])
         .map(([id, lib]) => ({ id, titre: lib, badge: id === 'impayes' ? badge('nav-imp-badge') : 0 }));
     }
