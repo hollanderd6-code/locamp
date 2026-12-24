@@ -1,7 +1,8 @@
 // Faux client Supabase minimal pour tester la logique métier sans vraie base.
 // Supporte : from().select().eq().neq().not().in().filter('cs').order().contains().maybeSingle()/then, update().eq().
+const crypto = require('crypto');
 // rpc() renvoie `version` (1 par défaut : le code se comporte comme avant db/16).
-function makeSupabaseMock(store, { version = 1 } = {}) {
+function makeSupabaseMock(store, { version = 1, cles = {} } = {}) {
   function query(table) {
     let rows = [...(store[table] || [])];
     const api = {
@@ -36,6 +37,19 @@ function makeSupabaseMock(store, { version = 1 } = {}) {
       maybeSingle() { return Promise.resolve({ data: rows[0] || null, error: null }); },
       single() { return Promise.resolve({ data: rows[0] || null, error: null }); },
       then(res) { return Promise.resolve({ data: rows, error: null }).then(res); },
+      insert(lignes) { // identifiant et date posés ; une clé primaire (cles[table]) déjà prise renvoie 23505
+        const l = (Array.isArray(lignes) ? lignes : [lignes]).map((x) => ({ ...(cles[table] ? {} : { id: crypto.randomUUID() }), created_at: new Date().toISOString(), ...x }));
+        const dup = cles[table] && l.some((x) => (store[table] || []).some((r) => cles[table].every((k) => r[k] === x[k])));
+        if (!dup) store[table] = [...(store[table] || []), ...l];
+        const rep = { data: dup ? null : l, error: dup ? { code: '23505', message: 'duplicate key' } : null };
+        const i = { select() { return i; }, single() { return Promise.resolve({ ...rep, data: rep.data && rep.data[0] }); }, then(res) { return Promise.resolve(rep).then(res); } };
+        return i;
+      },
+      upsert(ligne) { // sur camping_id
+        const ex = (store[table] || []).find((r) => r.camping_id === ligne.camping_id);
+        if (ex) Object.assign(ex, ligne); else store[table] = [...(store[table] || []), { ...ligne }];
+        return Promise.resolve({ data: null, error: null });
+      },
       delete() {
         const filtres = [];
         const run = () => { const ote = rows.filter((r) => filtres.every((f) => f(r))); store[table] = (store[table] || []).filter((r) => !ote.includes(r)); return { data: ote, error: null }; };

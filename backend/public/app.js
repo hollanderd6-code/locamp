@@ -669,7 +669,9 @@ function chargerPdfJs() {
 }
 
 const routes = { dashboard: vueDashboard, carte: vueCarte, residents: vueResidents, emplacements: vueEmplacements, contrats: vueContrats, factures: vueFactures, reglements: vueReglements, impayes: vueImpayes, compteurs: vueCompteurs, messagerie: vueMessagerie, emails: vueEmails, compta: vueCompta, banque: vueBanque, remises: vueRemises, absences: vueAbsences, signatures: vueSignatures, parametres: vueParametres, administration: vueAdministration,
-  equipe: vueEquipe, stock: vueStock, 'equipe-messages': vueEquipeMessages, salaries: vueSalaries, caisse: vueCaisse, 'mes-messages': vueMesMessages };
+  equipe: vueEquipe, stock: vueStock, 'equipe-messages': vueEquipeMessages, salaries: vueSalaries, caisse: vueCaisse, 'mes-messages': vueMesMessages,
+  // registres.js, chargé avant ce fichier
+  registres: () => vueRegistres(), 'registre-laverie': () => vueRegLaverie(), 'registre-securite': () => vueRegSecurite(), duer: () => vueDuer() };
 /* ---- Menu a 8 entrees ----
    Chaque entree du menu regroupe des ecrans voisins, presentes en onglets
    en tete de page (.sous-nav). Les adresses ne changent pas : #/reglements
@@ -681,26 +683,30 @@ const GROUPES_NAV = {
   parametres: [['parametres', 'Camping'], ['administration', 'Utilisateurs', 'admin']],
   messagerie: [['messagerie', 'Résidents'], ['emails', 'E-mails', 'messagerie']],
   compta: [['compta', 'Compta & TVA'], ['banque', 'Rapprochement bancaire']],
+  registres: [['registres', 'Contrôle'], ['registre-laverie', 'Laverie'], ['registre-securite', 'Sécurité'], ['duer', 'DUER']],
   equipe: [['equipe', 'Ventes'], ['stock', 'Stock'], ['equipe-messages', 'Messages'], ['salaries', 'Salariés']],
 };
 /* Dans les apps, l'onglet Messagerie est un écran natif qui masquerait la page
-   des e-mails : elle s'y range sous Réglages (onglet « Plus »). */
+   des e-mails : elle s'y range sous Réglages (onglet « Plus »). Les registres
+   aussi, leur entrée de menu n'existant pas dans les apps. */
 const emailsSousReglages = () => !!window.LOCAMP_NATIF || document.documentElement.classList.contains('natif');
-function ecransDuGroupe(g) {
+function ecransDuGroupe(g, ecran) {
   const ecrans = GROUPES_NAV[g];
   if (!ecrans || !emailsSousReglages()) return ecrans;
   if (g === 'messagerie') return null;
-  return g === 'parametres' ? [...ecrans, ['emails', 'E-mails', 'messagerie']] : ecrans;
+  if (g !== 'parametres') return ecrans;
+  if (GROUPES_NAV.registres.some(([e]) => e === ecran)) return [...GROUPES_NAV.registres, ['parametres', 'Réglages']];
+  return [...ecrans, ['emails', 'E-mails', 'messagerie'], ['registres', 'Registres']];
 }
 function groupeNav(name) {
-  if (name === 'emails' && emailsSousReglages()) return 'parametres';
+  if ((name === 'emails' || GROUPES_NAV.registres.some(([e]) => e === name)) && emailsSousReglages()) return 'parametres';
   for (const [g, ecrans] of Object.entries(GROUPES_NAV)) {
     if (ecrans.some(([e]) => e === name)) return g;
   }
   return name;
 }
 function htmlSousNav(name) {
-  const ecrans = ecransDuGroupe(groupeNav(name));
+  const ecrans = ecransDuGroupe(groupeNav(name), name);
   if (!ecrans) return '';
   const nImp = ($('#nav-imp-badge')?.textContent || '').trim();
   return `<nav class="sous-nav" aria-label="Sous-navigation">${ecrans

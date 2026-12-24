@@ -1866,3 +1866,59 @@ body.mode-salarie #exercice-switch{display:none !important}
   .em.lecture .em-lecture{display:block}
   .em-retour{display:inline-flex}
 }
+
+/* ---------------- Registres (registres.js) ---------------- */
+.reg-cartes{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:16px}
+.reg-carte{display:flex;flex-direction:column;gap:10px;margin:0}
+.reg-carte p{margin:0;flex:1}
+.reg-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.reg-carte .reg-actions .btn{flex:1}
+.reg-periode{display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap}
+.reg-periode label{flex:0 1 180px}
+.reg-etat{display:flex;flex-direction:column;gap:3px}
+.reg-etat.ok{background:var(--sapin-pale);border-color:transparent}
+.reg-etat.attente{background:var(--laiton-pale);border-color:transparent}
+.reg-etat span{font-size:13.5px}
+.reg-liste{margin-top:12px}
+.reg-ligne{display:flex;align-items:center;gap:12px;width:100%;padding:12px 0;border:0;border-top:1px solid var(--hairline);background:none;font:inherit;color:inherit;text-align:left}
+.reg-ligne:first-child{border-top:0}
+.reg-ligne > div{flex:1;min-width:0;overflow-wrap:anywhere}
+.reg-ligne small{display:block;color:var(--brume);font-size:13px}
+.reg-ligne > small{flex:none}
+.reg-ligne .badge,.reg-ligne .btn{flex:none;white-space:nowrap}
+button.reg-ligne{cursor:pointer}
+button.reg-ligne:hover strong{color:var(--sapin);text-decoration:underline}
+.reg-ligne.annulee strong{text-decoration:line-through;color:var(--brume)}
+.reg-risque{align-items:flex-start}
+.reg-vide{margin:12px 0 0}
+.reg-poste summary{display:flex;align-items:center;gap:12px;cursor:pointer;list-style:none}
+.reg-poste summary::-webkit-details-marker{display:none}
+.reg-poste summary > div{flex:1}
+.reg-poste summary small{color:var(--brume);font-size:13px}
+.reg-poste summary::after{content:"";width:8px;height:8px;border:solid var(--brume);border-width:0 2px 2px 0;transform:rotate(45deg);margin:-4px 4px 0;flex:none}
+.reg-poste[open] summary::after{transform:rotate(-135deg);margin-top:4px}
+.reg-infos{margin:12px 0 0}
+.reg-infos > div{padding:9px 0;border-top:1px solid var(--hairline)}
+.reg-infos > div:first-child{border-top:0}
+.reg-infos dt{font-size:12.5px;color:var(--brume)}
+.reg-infos dd{margin:1px 0 0;white-space:pre-line;overflow-wrap:anywhere}
+.reg-section{font-size:15px;margin:14px 0 0}
+.reg-lib{font-size:13px;font-weight:500;margin-bottom:6px}
+.reg-pad{display:block;width:100%;height:170px;border:1px solid var(--brume);border-radius:var(--r-s);background:#fff;touch-action:none}
+.reg-machine{border:1px solid var(--hairline);border-radius:var(--r-s);padding:12px;margin:0;min-width:0}
+.reg-machine legend{font-weight:600;padding:0 4px}
+.reg-machine small{color:var(--brume);font-size:12.5px}
+.reg-choix{display:flex;gap:8px;margin:8px 0;flex-wrap:wrap}
+.reg-choix label{flex:1;position:relative}
+.reg-choix input{position:absolute;opacity:0;inset:0;width:100%;height:100%;margin:0}
+.reg-choix span{display:block;text-align:center;padding:9px 6px;border:1px solid var(--hairline);border-radius:9px;white-space:nowrap}
+.reg-choix input:checked + span{background:var(--sapin);border-color:var(--sapin);color:#fff}
+.reg-choix input:focus-visible + span{outline:2px solid var(--sapin);outline-offset:2px}
+label.reg-case{flex-direction:row;align-items:center;gap:10px}
+label.reg-case input{width:18px;height:18px;flex:none}
+@media (max-width:600px){
+  .reg-ligne{flex-wrap:wrap}
+  .reg-ligne > div{flex:1 1 100%}
+  .reg-periode label{flex:1 1 130px}
+  .reg-periode .btn{flex:1 1 100%}
+}

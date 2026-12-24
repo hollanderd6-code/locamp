@@ -42,6 +42,12 @@ router.post('/signatures', async (req, res) => {
   catch (e) { res.status(500).json({ error: e.message }); }
 });
 
+// POST /api/cron/registres — laverie le vendredi, vérifications à échéance, DUER.
+router.post('/registres', async (req, res) => {
+  try { res.json(await require('../lib/registres').envoyerRappels()); }
+  catch (e) { res.status(500).json({ error: e.message }); }
+});
+
 // POST /api/cron/facturation-mensuelle  { periode? }
 router.post('/facturation-mensuelle', async (req, res) => {
   try {
@@ -123,7 +129,7 @@ router.post('/cloture-fiscale', async (req, res) => {
      06:00 le 1er du mois   facturation mensuelle
      07:00                  relances (si activées dans le camping)
      08:00                  échéances (assurances, fins de contrat)
-     09:00                  contrats à signer : rappel tous les 7 jours
+     09:00                  contrats à signer : rappel tous les 7 jours ; registres
    Chaque tâche ne tourne qu'au premier quart d'heure de son heure ; une
    erreur dans l'une n'empêche pas les autres. ?heure=HH:MM pour essayer. */
 function heureParis(d = new Date()) {
@@ -138,7 +144,7 @@ function tachesDues({ jour, h, m }) {
   if (debut && h === 6 && jour === 1) dues.push('facturation-mensuelle');
   if (debut && h === 7) dues.push('relances');
   if (debut && h === 8) dues.push('echeances');
-  if (debut && h === 9) dues.push('signatures');
+  if (debut && h === 9) dues.push('signatures', 'registres');
   dues.push('emails');   // en dernier : une boîte lente ne retarde pas le reste
   return dues;
 }
