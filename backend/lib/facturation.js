@@ -2,6 +2,7 @@ const { supabase } = require('./supabase');
 const { buildFacturePdf } = require('./pdf');
 const { uploadDocument, downloadDocument, BUCKET } = require('./storage');
 const { sendEmail } = require('./email');
+const { nomResident } = require('./nom-resident');
 const { inscrireFacture, chainageEnBase, jourParis } = require('./fiscal');
 
 const MOIS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin',
@@ -429,7 +430,7 @@ async function envoyerFactureEmail(campingId, factureId, { force = false } = {})
   const [campR, resR] = await Promise.all([
     supabase.from('campings').select('nom,raison_sociale,email,parametres').eq('id', campingId).maybeSingle(),
     facture.resident_id
-      ? supabase.from('residents').select('civilite,nom,prenom,email').eq('id', facture.resident_id).maybeSingle()
+      ? supabase.from('residents').select('*').eq('id', facture.resident_id).maybeSingle()
       : Promise.resolve({ data: null }),
   ]);
   const camping = campR.data || {};
@@ -445,7 +446,7 @@ async function envoyerFactureEmail(campingId, factureId, { force = false } = {})
   const periode = facture.periode ? periodeLabel(facture.periode) : null;
 
   const subject = `Votre facture ${facture.numero}${periode ? ' — ' + periode : ''}`;
-  const html = `<p>Bonjour ${resident.prenom || ''} ${resident.nom || ''},</p>`
+  const html = `<p>Bonjour ${nomResident(resident, { civilite: false })},</p>`
     + `<p>Veuillez trouver ci-joint votre facture <b>${facture.numero}</b>${periode ? ` (${periode})` : ''} `
     + `d'un montant de <b>${Number(facture.total_ttc).toFixed(2)} €</b>.</p>`
     + (fparams.message_email ? `<p>${fparams.message_email}</p>` : '')

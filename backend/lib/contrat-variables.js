@@ -2,6 +2,7 @@
 // de son emplacement et du tarif qui lui est appliqué. Une variable s'écrit
 // {{cle}} dans le modèle et est remplacée à la création du contrat.
 const { resoudreFacturation, compositionFoyer } = require('./facturation');
+const { nomResident } = require('./nom-resident');
 
 // « Redevance ordure ménagère » -> « redevance_ordure_menagere »
 function slug(s) {
@@ -39,7 +40,10 @@ function variablesContrat({ camping = {}, parametres = {}, resident = null, empl
   add('Locataire', 'civilite', 'Civilité', r.civilite);
   add('Locataire', 'nom', 'Nom', r.nom);
   add('Locataire', 'prenom', 'Prénom', r.prenom);
-  add('Locataire', 'nom_complet', 'Civilité, prénom et nom', [r.civilite, r.prenom, r.nom].filter(Boolean).join(' '));
+  add('Locataire', 'nom_complet', 'Civilité, prénom et nom (co-titulaire compris)', nomResident(r));
+  add('Locataire', 'co_civilite', 'Civilité du co-titulaire', r.co_civilite);
+  add('Locataire', 'co_nom', 'Nom du co-titulaire', r.co_nom);
+  add('Locataire', 'co_prenom', 'Prénom du co-titulaire', r.co_prenom);
   add('Locataire', 'adresse', 'Adresse', [r.adresse, [r.adresse_cp, r.adresse_ville].filter(Boolean).join(' ')].filter(Boolean).join(', '));
   add('Locataire', 'telephone', 'Téléphone', r.telephone);
   add('Locataire', 'email', 'E-mail', r.email);

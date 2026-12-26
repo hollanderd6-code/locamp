@@ -1,5 +1,6 @@
 const { supabase } = require('./supabase');
 const { sendEmail } = require('./email');
+const { nomResident } = require('./nom-resident');
 const { creerNotifsStaff } = require('./notifications');
 const { lireReprises, regleParReprise } = require('./reprise');
 
@@ -90,9 +91,9 @@ async function runRelances(campingId, { cooldownJours = 1 } = {}) {
     if (prev?.[0] && (Date.now() - new Date(prev[0].created_at).getTime()) < cooldownJours * 86400000) {
       res.ignorees++; continue;
     }
-    const { data: r } = await supabase.from('residents').select('nom,prenom,email').eq('id', f.resident_id).maybeSingle();
+    const { data: r } = await supabase.from('residents').select('*').eq('id', f.resident_id).maybeSingle();
     const subject = `Rappel de paiement — facture ${f.numero}`;
-    const html = `<p>Bonjour ${r?.prenom || ''} ${r?.nom || ''},</p>`
+    const html = `<p>Bonjour ${nomResident(r, { civilite: false })},</p>`
       + `<p>Sauf erreur de notre part, la facture <b>${f.numero}</b> reste due pour un montant de <b>${f.reste.toFixed(2)} €</b> `
       + `(échéance dépassée de ${f.jours_retard} jours).</p><p>Merci de bien vouloir régulariser dans les meilleurs délais.</p>`;
     let statut = 'envoyee';
@@ -107,7 +108,7 @@ async function runRelances(campingId, { cooldownJours = 1 } = {}) {
     if (f.statut !== 'en_retard') await supabase.from('factures').update({ statut: 'en_retard' }).eq('id', f.id);
 
     // Notification staff « rappel » actionnable : pointe vers la facture pour encaisser directement.
-    const nomResident = `${r?.prenom || ''} ${r?.nom || ''}`.trim() || 'un résident';
+    const nomResident = nomResident(r, { civilite: false }) || 'un résident';
     await creerNotifsStaff(campingId, {
       type: 'relance', perm: 'encaisser',
       titre: `Rappel de paiement — facture ${f.numero}`,

@@ -37,7 +37,7 @@ async function loadFullContrat(campingId, id) {
   const [camping, resident, emplacement, modele] = await Promise.all([
     supabase.from('campings').select('id,nom,raison_sociale,adresse,siret,tva,telephone,email,logo_path,parametres').eq('id', campingId).maybeSingle(),
     contrat.resident_id
-      ? supabase.from('residents').select('civilite,nom,prenom,date_naissance,adresse,adresse_cp,adresse_ville,email,telephone').eq('id', contrat.resident_id).maybeSingle()
+      ? supabase.from('residents').select('*').eq('id', contrat.resident_id).maybeSingle()
       : Promise.resolve({ data: {} }),
     contrat.emplacement_id
       ? supabase.from('emplacements').select('numero,secteur,type').eq('id', contrat.emplacement_id).maybeSingle()

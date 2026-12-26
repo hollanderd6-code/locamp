@@ -6,12 +6,15 @@ const { buildReleve } = require('../lib/releve');
 const { lireReprises, regleParReprise } = require('../lib/reprise');
 const { exStart } = require('../lib/releve');
 const { buildRelevePdf } = require('../lib/pdf');
+const { removeDocument } = require('../lib/storage');
 const { auth, campingScope, requireRole } = require('../middleware/auth');
 
 const router = express.Router();
 router.use(auth, campingScope);
 
-const RES_FIELDS = ['emplacement_id', 'civilite', 'nom', 'prenom', 'date_naissance', 'nationalite',
+const RES_FIELDS = ['emplacement_id', 'civilite', 'nom', 'prenom',
+  // Co-titulaire (couple) : figure sur le contrat et les factures.
+  'co_civilite', 'co_nom', 'co_prenom', 'date_naissance', 'nationalite',
   'email', 'telephone', 'adresse', 'foyer', 'notes_internes', 'actif',
   // Client entreprise (B2B) : requis pour produire une facture Factur-X.
   'raison_sociale', 'siret', 'tva_intra', 'adresse_cp', 'adresse_ville', 'adresse_pays',
@@ -41,6 +44,20 @@ function pick(body, fields) {
 // sans que l'un des deux soit obligatoire à lui seul. Renvoie le message
 // d'erreur à afficher, ou null si la fiche est valable.
 const MSG_CONTACT = 'Indiquez au moins une adresse e-mail ou un numéro de téléphone.';
+// Co-titulaire vide : on n'envoie pas les colonnes (une base sans db/32 refuserait
+// toute création). Rempli, ou à effacer sur une fiche qui en avait un : on écrit.
+const CO_FIELDS = ['co_civilite', 'co_nom', 'co_prenom'];
+function nettoyerCo(body, avant = null) {
+  const vide = CO_FIELDS.every((k) => !String(body[k] == null ? '' : body[k]).trim());
+  const avaitCo = avant && CO_FIELDS.some((k) => avant[k]);
+  for (const k of CO_FIELDS) {
+    if (!(k in body)) continue;
+    if (vide && !avaitCo) delete body[k];
+    else body[k] = String(body[k] == null ? '' : body[k]).trim() || null;
+  }
+  return body;
+}
+
 function erreurContact(fiche) {
   const email = (fiche.email || '').trim();
   const tel = (fiche.telephone || '').trim();
@@ -123,10 +140,13 @@ router.get('/', async (req, res) => {
     // Espace locataire : activé ou non (le condensat ne quitte pas le serveur),
     // et dates de suivi (db/24 ; ignorées si la migration n'est pas passée).
     if (ids.length) {
-      const [hashR, suiviR] = await Promise.all([
+      const [hashR, suiviR, coR] = await Promise.all([
         supabase.from('residents').select('id,mot_de_passe_hash').eq('camping_id', cid).in('id', ids),
         supabase.from('residents').select('id,portail_invite_le,portail_active_le,portail_derniere_visite').eq('camping_id', cid).in('id', ids),
+        // Co-titulaire (db/32 ; ignoré si la migration n'est pas passée).
+        supabase.from('residents').select('id,co_civilite,co_nom,co_prenom').eq('camping_id', cid).in('id', ids),
       ]);
+      const co = {}; (coR.error ? [] : coR.data || []).forEach((x) => { co[x.id] = x; });
       const actif = new Set((hashR.data || []).filter((x) => x.mot_de_passe_hash).map((x) => x.id));
       const suivi = {}; (suiviR.error ? [] : suiviR.data || []).forEach((x) => { suivi[x.id] = x; });
       residents.forEach((r) => {
@@ -135,6 +155,8 @@ router.get('/', async (req, res) => {
         r.portail_invite_le = s.portail_invite_le || null;
         r.portail_active_le = s.portail_active_le || null;
         r.portail_derniere_visite = s.portail_derniere_visite || null;
+        const c = co[r.id] || {};
+        r.co_civilite = c.co_civilite || null; r.co_nom = c.co_nom || null; r.co_prenom = c.co_prenom || null;
       });
     }
 
@@ -257,7 +279,7 @@ async function compteSaisi(campingId, brut, saufId = null) {
 
 router.post('/', requireRole('admin', 'gestionnaire'), async (req, res) => {
   try {
-    const body = pick(req.body || {}, RES_FIELDS);
+    const body = nettoyerCo(pick(req.body || {}, RES_FIELDS));
     if (!body.nom) return res.status(400).json({ error: 'nom requis' });
     const errC = erreurContact(body);
     if (errC) return res.status(400).json({ error: errC });
@@ -294,7 +316,7 @@ router.put('/:id', requireRole('admin', 'gestionnaire'), async (req, res) => {
       .eq('camping_id', req.activeCampingId).eq('id', req.params.id).maybeSingle();
     if (!avant) return res.status(404).json({ error: 'Résident introuvable' });
 
-    const patch = pick(req.body || {}, RES_FIELDS);
+    const patch = nettoyerCo(pick(req.body || {}, RES_FIELDS), avant);
     // Numéro de compte client : modifiable, jamais vidé, jamais en double.
     if (req.body && 'compte_comptable' in req.body) {
       const saisi = await compteSaisi(req.activeCampingId, req.body.compte_comptable, avant.id);
@@ -509,6 +531,95 @@ router.post('/:id/invitation', requireRole('admin', 'gestionnaire'), async (req,
       lien_dev: out.lien_dev,
     });
   } catch (e) { console.error('[residents:invitation]', e.message); res.status(500).json({ error: 'Erreur serveur' }); }
+});
+
+/* Ce qui empêche de supprimer un résident. Une facture, un encaissement ou un
+   contrat émis font partie des registres que le camping doit conserver (CGI,
+   art. 286 ; 10 ans en comptabilité) : on ne les efface pas, et on n'efface pas
+   leur client. Le résident est alors archivé (« ancien résident »). */
+async function obstaclesSuppression(campingId, id) {
+  const compte = async (table, filtre) => {
+    let q = supabase.from(table).select('id', { count: 'exact', head: true }).eq('camping_id', campingId).eq('resident_id', id);
+    if (filtre) q = filtre(q);
+    const { count, error } = await q;
+    if (error) {
+      // Table absente sur une base ancienne : rien à y conserver.
+      if (error.code === '42P01' || /does not exist|schema cache/i.test(error.message || '')) return 0;
+      throw error;
+    }
+    return count || 0;
+  };
+  const [factures, reglements, contrats, ventes, clotures, reprise] = await Promise.all([
+    compte('factures'),
+    compte('reglements_registre'),
+    compte('contrats', (q) => q.neq('statut', 'brouillon')),
+    compte('equipe_ventes'),
+    compte('cloture_soldes'),
+    compte('soldes_reprise', (q) => q.neq('montant', 0)),
+  ]);
+  const raisons = [];
+  const pl = (n, un, plusieurs) => `${n} ${n > 1 ? plusieurs : un}`;
+  if (factures) raisons.push(pl(factures, 'facture', 'factures'));
+  if (reglements) raisons.push(pl(reglements, 'encaissement', 'encaissements'));
+  if (contrats) raisons.push(pl(contrats, 'contrat émis', 'contrats émis'));
+  if (ventes) raisons.push(pl(ventes, 'vente en caisse', 'ventes en caisse'));
+  if (clotures) raisons.push('un solde scellé à une clôture d\u2019exercice');
+  if (reprise) raisons.push('un solde de reprise');
+  return raisons;
+}
+
+// GET /api/residents/:id/suppression — peut-on supprimer ? (pour afficher le bon bouton)
+router.get('/:id/suppression', requireRole('admin', 'gestionnaire'), async (req, res) => {
+  try {
+    const raisons = await obstaclesSuppression(req.activeCampingId, req.params.id);
+    res.json({ possible: raisons.length === 0, raisons });
+  } catch (e) { console.error('[residents:suppression?]', e.message); res.status(500).json({ error: 'Erreur serveur' }); }
+});
+
+// DELETE /api/residents/:id — corrige une fiche créée par erreur.
+// Refusé dès qu'il existe une pièce comptable ou un contrat émis : on archive alors.
+router.delete('/:id', requireRole('admin', 'gestionnaire'), async (req, res) => {
+  try {
+    const cid = req.activeCampingId;
+    const { data: avant } = await supabase.from('residents').select('*')
+      .eq('camping_id', cid).eq('id', req.params.id).maybeSingle();
+    if (!avant) return res.status(404).json({ error: 'Résident introuvable' });
+
+    const raisons = await obstaclesSuppression(cid, avant.id);
+    if (raisons.length) {
+      return res.status(409).json({
+        error: `Impossible de supprimer : ce résident a ${raisons.join(', ')}. Ces pièces doivent être conservées. Archivez-le plutôt (« Ancien résident »).`,
+        raisons,
+      });
+    }
+
+    // Fichiers rattachés : documents déposés et contrats en brouillon.
+    const [{ data: docs }, { data: brouillons }] = await Promise.all([
+      supabase.from('documents').select('storage_path').eq('camping_id', cid).eq('resident_id', avant.id),
+      supabase.from('contrats').select('id,pdf_path').eq('camping_id', cid).eq('resident_id', avant.id).eq('statut', 'brouillon'),
+    ]);
+    if ((brouillons || []).length) {
+      const { error } = await supabase.from('contrats').delete().in('id', brouillons.map((c) => c.id));
+      if (error) throw error;
+    }
+
+    const { error } = await supabase.from('residents').delete().eq('camping_id', cid).eq('id', avant.id);
+    if (error && error.code === '23503') {
+      return res.status(409).json({ error: 'Impossible de supprimer : des pièces sont encore rattachées à ce résident. Archivez-le plutôt.' });
+    }
+    if (error) throw error;
+
+    // Ménage du stockage après coup : un fichier orphelin ne doit pas bloquer.
+    const chemins = [...(docs || []).map((d) => d.storage_path), ...(brouillons || []).map((c) => c.pdf_path)].filter(Boolean);
+    await Promise.all(chemins.map((p) => removeDocument(p).catch(() => {})));
+
+    await reconcileStatut(cid, avant.emplacement_id);
+    await writeAudit(req, { action: 'delete', entite: 'residents', entite_id: avant.id, avant: sansSecret(avant) });
+    res.json({ ok: true });
+  } catch (e) {
+    console.error('[residents:delete]', e.message);
+    res.status(500).json({ error: 'Erreur serveur' });
+  }
 });
 
 module.exports = router;

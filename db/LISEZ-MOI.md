@@ -30,6 +30,7 @@ Exécuter dans l'ordre numérique, dans Supabase → SQL Editor.
 | `29_ventes_facture` | lien entre une vente « paiement plus tard » et la prestation portée sur la facture du résident |
 | `30_emails_campings` | boîte e-mail (OVH) de chaque camping : adresse, mot de passe chiffré, repère du dernier e-mail signalé |
 | `31_registres` | registres obligatoires : laverie, sécurité (documents, signatures), DUER et ses versions |
+| `32_co_titulaire` | co-titulaire d’un résident (couple : deux noms, deux prénoms) |
 
 En gras : reconstitués le 23 août 2026 depuis le schéma réel de la base.
 

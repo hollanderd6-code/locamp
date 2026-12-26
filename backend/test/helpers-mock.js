@@ -5,8 +5,9 @@ const crypto = require('crypto');
 function makeSupabaseMock(store, { version = 1, cles = {} } = {}) {
   function query(table) {
     let rows = [...(store[table] || [])];
+    let compter = false; // select('id', { count: 'exact', head: true })
     const api = {
-      select() { return api; },
+      select(_c, o) { if (o && o.count) compter = true; return api; },
       eq(k, v) { rows = rows.filter((r) => r[k] === v); return api; },
       in(k, vals) { rows = rows.filter((r) => vals.includes(r[k])); return api; },
       ilike(k, pat) { // % et _ comme en SQL, insensible à la casse
@@ -36,7 +37,7 @@ function makeSupabaseMock(store, { version = 1, cles = {} } = {}) {
       },
       maybeSingle() { return Promise.resolve({ data: rows[0] || null, error: null }); },
       single() { return Promise.resolve({ data: rows[0] || null, error: null }); },
-      then(res) { return Promise.resolve({ data: rows, error: null }).then(res); },
+      then(res) { return Promise.resolve(compter ? { data: null, count: rows.length, error: null } : { data: rows, error: null }).then(res); },
       insert(lignes) { // identifiant et date posés ; une clé primaire (cles[table]) déjà prise renvoie 23505
         const l = (Array.isArray(lignes) ? lignes : [lignes]).map((x) => ({ ...(cles[table] ? {} : { id: crypto.randomUUID() }), created_at: new Date().toISOString(), ...x }));
         const dup = cles[table] && l.some((x) => (store[table] || []).some((r) => cles[table].every((k) => r[k] === x[k])));

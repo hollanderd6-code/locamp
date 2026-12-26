@@ -163,6 +163,20 @@ function shiftMoisTexte(txt, n) {
   });
 }
 const $ = (s) => document.querySelector(s);
+/* Nom affiché d'un résident, co-titulaire compris (même règle que lib/nom-resident.js) :
+   « M. et Mme Jean et Marie Dupont », ou « M. Jean Dupont et Mme Marie Martin ». */
+function nomResident(r, { civilite = false } = {}) {
+  if (!r) return '';
+  const t = (x) => String(x == null ? '' : x).trim();
+  const c1 = civilite ? t(r.civilite) : '', p1 = t(r.prenom), n1 = t(r.nom);
+  if (!t(r.co_nom) && !t(r.co_prenom)) return [c1, p1, n1].filter(Boolean).join(' ');
+  const c2 = civilite ? t(r.co_civilite) : '', p2 = t(r.co_prenom), n2 = t(r.co_nom) || n1;
+  if (n2.toLowerCase() === n1.toLowerCase()) {
+    const civ = !c1 || !c2 ? (c1 || c2) : c1 === c2 ? (c1 === 'Mme' ? 'Mmes' : c1 === 'M.' ? 'MM.' : c1) : `${c1} et ${c2}`;
+    return [civ, [p1, p2].filter(Boolean).join(' et '), n1].filter(Boolean).join(' ');
+  }
+  return `${[c1, p1, n1].filter(Boolean).join(' ')} et ${[c2, p2, n2].filter(Boolean).join(' ')}`;
+}
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const eur = (n) => Number(n || 0).toLocaleString('fr-FR', { style: 'currency', currency: 'EUR' });
 
@@ -1713,7 +1727,7 @@ async function panneauCarte(id) {
     </div>
     ${r ? `<div class="cp-res">
         <span class="cp-av">${esc(initiales(r))}</span>
-        <div><strong>${esc(`${r.prenom || ''} ${r.nom || ''}`.trim())}</strong><div class="muted" id="cp-contact">…</div></div>
+        <div><strong>${esc(nomResident(r))}</strong><div class="muted" id="cp-contact">…</div></div>
       </div>
       <dl class="cp-dl" id="cp-chiffres"><div><dt>Reste à payer</dt><dd>…</dd></div></dl>
       <div class="cp-actions">
@@ -2217,7 +2231,7 @@ window.ficheEmplacement = async (id) => {
       <div style="width:48px;height:48px;border-radius:12px;flex:none;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:14px;
         background:${STATUT_COLOR[etat] || '#E4E6E3'};color:${['occupe', 'impaye'].includes(etat) ? '#fff' : 'var(--encre)'};${etat === 'libre' ? 'border:1.5px dashed #8FA699;' : ''}">${esc(e.numero)}</div>
       <div style="min-width:0;flex:1">
-        <h2 style="margin:0">${r ? `${esc(r.prenom || '')} ${esc(r.nom)}` : 'Emplacement ' + esc(e.numero)}</h2>
+        <h2 style="margin:0">${r ? esc(nomResident(r)) : 'Emplacement ' + esc(e.numero)}</h2>
         <p class="muted" style="margin:2px 0 0">${[e.secteur, e.type].filter(Boolean).map(esc).join(' · ')}${e.secteur || e.type ? ' · ' : ''}<span class="badge ${ETAT_CLS[etat]}">${ETAT_TXT[etat]}</span></p>
       </div>
     </div>
@@ -2332,7 +2346,7 @@ function resVisibles() {
     if (!f(r)) return false;
     if (!q) return true;
     const emp = r.emplacement_id ? (RES_CACHE.empNum[r.emplacement_id] || '') : '';
-    return `${r.nom || ''} ${r.prenom || ''} ${r.email || ''} ${r.telephone || ''} ${r.compte_comptable || ''} ${emp}`
+    return `${r.nom || ''} ${r.prenom || ''} ${r.co_nom || ''} ${r.co_prenom || ''} ${r.email || ''} ${r.telephone || ''} ${r.compte_comptable || ''} ${emp}`
       .toLowerCase().includes(q);
   });
 }
@@ -2401,7 +2415,7 @@ function resLigne(r) {
         <div class="res-qui">
           <span class="res-av" aria-hidden="true">${esc(ini)}</span>
           <div style="min-width:0">
-            <div class="res-nom">${esc(r.prenom || '')} ${esc(r.nom)}</div>
+            <div class="res-nom">${esc(nomResident(r))}</div>
             <div class="muted res-sous">${esc(r.telephone || r.email || '—')}</div>
           </div>
         </div>
@@ -2551,7 +2565,7 @@ async function vueFicheClient(id) {
     <div class="fiche-tete">
       <span class="fiche-av" aria-hidden="true">${esc(`${(r.prenom || '').trim().charAt(0)}${(r.nom || '').trim().charAt(0)}`.toUpperCase())}</span>
       <div class="fiche-id">
-        <h1>${esc(r.civilite || '')} ${esc(r.prenom || '')} ${esc(r.nom)}</h1>
+        <h1>${esc(nomResident(r, { civilite: true }))}</h1>
         <div class="muted">
           ${emplacement ? `<strong style="color:var(--encre)">${esc(emplacement.numero)}</strong>${emplacement.secteur ? ' · ' + esc(emplacement.secteur) : ''}` : 'Aucun emplacement'}
           ${r.telephone ? ' · ' + esc(r.telephone) : (r.email ? '' : ' · <span style="color:var(--rouge)">aucun contact</span>')}
@@ -2582,6 +2596,10 @@ async function vueFicheClient(id) {
         <button class="btn btn-ghost" data-act="messageRapide" data-a1="${id}">Message</button>
         <button class="btn btn-ghost" data-act="formResident" data-a1="${id}">Modifier</button>
         <button class="btn btn-ghost" data-act="nouveauContrat" data-a1="${id}">Nouveau contrat</button>
+        ${r.actif === false
+          ? `<button class="btn btn-ghost" data-act="reactiverResident" data-a1="${id}">Réactiver</button>`
+          : ''}
+        <button class="btn btn-ghost" style="color:var(--rouge)" data-act="supprimerResident" data-a1="${id}">Supprimer</button>
         ${r.email && r.actif !== false
           ? (r.portail_active
             ? `<span class="etiq vert" title="${esc(resEspace({ ...r, portail_active: true }).titre)}">espace locataire activé${r.portail_active_le ? ' le ' + dfr(r.portail_active_le) : ''}</span>${r.portail_derniere_visite ? `<span class="muted" style="font-size:12px;align-self:center">dernière visite le ${dfr(r.portail_derniere_visite)}</span>` : ''}`
@@ -3364,6 +3382,24 @@ window.formResident = async (id = null) => {
         <option ${r && r.civilite === 'Mme' ? 'selected' : ''}>Mme</option></select></label>
       <label>Nom *<input name="nom" required value="${v('nom')}"></label>
       <label>Prénom<input name="prenom" value="${v('prenom')}"></label>
+      <div class="full" id="co-bloc" style="${r && (r.co_nom || r.co_prenom) ? '' : 'display:none;'}margin-top:4px;padding:12px 14px;border:1px solid var(--hairline);border-radius:11px">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px">
+          <strong style="font-size:13px">Co-titulaire</strong>
+          <button type="button" class="btn btn-ghost btn-sm" data-act="retirerCoTitulaire">Retirer</button>
+        </div>
+        <div class="form-grid">
+          <label>Civilité<select name="co_civilite">
+            <option value="">—</option>
+            <option ${r && r.co_civilite === 'M.' ? 'selected' : ''}>M.</option>
+            <option ${r && r.co_civilite === 'Mme' ? 'selected' : ''}>Mme</option></select></label>
+          <label>Nom<input name="co_nom" value="${v('co_nom')}" placeholder="vide = même nom"></label>
+          <label>Prénom<input name="co_prenom" value="${v('co_prenom')}"></label>
+        </div>
+        <p class="muted" style="margin:8px 0 0;font-size:12.5px">Figure sur le contrat, les factures et les e-mails : « M. et Mme Jean et Marie Dupont ».</p>
+      </div>
+      <div class="full" id="co-ajout" style="${r && (r.co_nom || r.co_prenom) ? 'display:none;' : ''}margin-top:-4px">
+        <button type="button" class="btn btn-ghost btn-sm" data-act="ajouterCoTitulaire">+ Ajouter un co-titulaire (couple)</button>
+      </div>
       <label>E-mail<input name="email" type="email" value="${v('email')}"></label>
       <label>Téléphone<input name="telephone" type="tel" placeholder="06 12 34 56 78" value="${v('telephone')}"></label>
       <label>Emplacement<select name="emplacement_id"><option value="">— aucun —</option>${dispo
@@ -3414,6 +3450,11 @@ window.formResident = async (id = null) => {
       <label>Libellé (facultatif)<input name="rep_libelle" value="${esc((rep && rep.libelle) || '')}" placeholder="Solde ancien logiciel"></label>` : ''}
       <div class="full"><button class="btn btn-primary btn-block">${r ? 'Enregistrer' : 'Créer le résident'}</button></div>
     </form>`);
+  window.ajouterCoTitulaire = () => { $('#co-bloc').style.display = ''; $('#co-ajout').style.display = 'none'; $('#co-bloc [name=co_prenom]').focus(); };
+  window.retirerCoTitulaire = () => {
+    $('#co-bloc').querySelectorAll('input, select').forEach((el) => { el.value = ''; });
+    $('#co-bloc').style.display = 'none'; $('#co-ajout').style.display = '';
+  };
   // Contrôle immédiat du numéro de compte : on prévient avant l'enregistrement.
   const champCompte = $('#res-compte');
   champCompte.addEventListener('change', async () => {
@@ -5343,6 +5384,30 @@ window.inviterResidents = async () => {
 window.exportDonneesResident = (id, nom) => {
   telechargerExport(`/api/rgpd/resident/${id}/export`, `donnees_${(nom || 'resident').replace(/[^a-zA-Z0-9]/g, '_')}.json`);
   toast('Export des données généré (droit d\u2019accès)');
+};
+
+/* Supprimer une fiche créée par erreur. Dès qu'une facture, un encaissement ou un
+   contrat émis existe, la loi impose de les garder : on propose d'archiver. */
+window.supprimerResident = async (id) => {
+  let etat;
+  try { etat = await api(`/api/residents/${id}/suppression`); } catch (e) { toast(e.message, true); return; }
+  if (etat.possible) {
+    if (!await askConfirm('La fiche, ses documents et ses messages seront effacés. Cette action est définitive.',
+      { titre: 'Supprimer ce résident ?', ok: 'Supprimer', danger: true })) return;
+    try { await api(`/api/residents/${id}`, { method: 'DELETE' }); toast('Résident supprimé'); location.hash = '#/residents'; }
+    catch (e) { toast(e.message, true); }
+    return;
+  }
+  const ok = await askConfirm(`Ce résident a ${etat.raisons.join(', ')} : ces pièces doivent être conservées (obligation comptable et fiscale), on ne peut donc pas l\u2019effacer.\n\n`
+    + 'Vous pouvez l\u2019archiver : il quitte la liste des résidents et libère son emplacement, et son historique reste consultable dans « Anciens ».',
+    { titre: 'Suppression impossible', ok: 'Archiver', annuler: 'Fermer' });
+  if (!ok) return;
+  try { await api(`/api/residents/${id}`, { method: 'PUT', body: { actif: false, emplacement_id: null } }); toast('Résident archivé'); route(); }
+  catch (e) { toast(e.message, true); }
+};
+window.reactiverResident = async (id) => {
+  try { await api(`/api/residents/${id}`, { method: 'PUT', body: { actif: true } }); toast('Résident réactivé'); route(); }
+  catch (e) { toast(e.message, true); }
 };
 
 window.anonymiserResident = async (id, nom) => {

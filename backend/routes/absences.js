@@ -55,7 +55,7 @@ router.get('/:id/pdf', async (req, res) => {
     if (!a) return res.status(404).json({ error: 'Déclaration introuvable' });
     const [{ data: camping }, { data: resident }] = await Promise.all([
       supabase.from('campings').select('nom,raison_sociale,adresse,siret').eq('id', req.activeCampingId).maybeSingle(),
-      supabase.from('residents').select('civilite,nom,prenom,emplacement_id').eq('id', a.resident_id).maybeSingle(),
+      supabase.from('residents').select('*').eq('id', a.resident_id).maybeSingle(),
     ]);
     let emplacement = null;
     if (resident && resident.emplacement_id) {

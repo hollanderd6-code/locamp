@@ -225,6 +225,7 @@ async function attacherXmlAuPdf(pdfBuffer, xml, numero) {
 // y embarque le XML. Renvoie { buffer, xml, numero } ou { error }.
 async function genererFacturx(campingId, factureId) {
   const { supabase } = require('../supabase');
+  const { nomResident } = require('../nom-resident');
   const { buildFacturePdf } = require('../pdf');
   const { downloadDocument } = require('../storage');
 
@@ -271,7 +272,7 @@ async function genererFacturx(campingId, factureId) {
       rue: camping.adresse, cp: camping.adresse_cp, ville: camping.adresse_ville, pays: 'FR',
     },
     acheteur: {
-      nom: resident.raison_sociale || `${resident.prenom || ''} ${resident.nom || ''}`.trim(),
+      nom: resident.raison_sociale || nomResident(resident, { civilite: false }),
       siret: resident.siret, tva: resident.tva_intra,
       rue: resident.adresse, cp: resident.adresse_cp, ville: resident.adresse_ville,
       pays: resident.adresse_pays || 'FR',

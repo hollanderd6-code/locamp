@@ -42,7 +42,7 @@ router.get('/signer/:jeton', async (req, res) => {
 
     const [{ data: resident }, { data: camping }] = await Promise.all([
       doc.resident_id
-        ? supabase.from('residents').select('nom,prenom,civilite,email').eq('id', doc.resident_id).maybeSingle()
+        ? supabase.from('residents').select('*').eq('id', doc.resident_id).maybeSingle()
         : Promise.resolve({ data: null }),
       supabase.from('campings').select('nom,raison_sociale').eq('id', doc.camping_id).maybeSingle(),
     ]);
@@ -229,7 +229,7 @@ router.get('/:id/recap', async (req, res) => {
       supabase.from('campings').select('nom,raison_sociale,adresse,email,siret')
         .eq('id', req.activeCampingId).maybeSingle(),
       doc.resident_id
-        ? supabase.from('residents').select('civilite,nom,prenom,email,adresse')
+        ? supabase.from('residents').select('*')
             .eq('id', doc.resident_id).maybeSingle()
         : Promise.resolve({ data: {} }),
       supabase.from('signatures_preuves').select('*').eq('document_id', doc.id).maybeSingle(),

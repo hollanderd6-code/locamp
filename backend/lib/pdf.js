@@ -1,4 +1,5 @@
 const PDFDocument = require('pdfkit');
+const { nomResident } = require('./nom-resident');
 
 const GREEN = '#0E6E63';
 const INK = '#17201C';
@@ -175,7 +176,7 @@ function buildContratPdf({ camping = {}, resident = {}, emplacement = {}, contra
         doc.moveDown(0.15); doc.x = L;
       };
 
-      const loc = `${resident.civilite || ''} ${resident.prenom || ''} ${resident.nom || ''}`.trim();
+      const loc = nomResident(resident);
       if (texteComplet) {
         for (const b of blocs) {
           if (b.t === 'titre') section(b.s);
@@ -435,10 +436,10 @@ function buildFacturePdf({ camping = {}, resident = {}, facture = {} }) {
       const lignesClient = [];
       if (pro) {
         lignesClient.push({ t: resident.raison_sociale || '—', b: true });
-        const contact = `${resident.civilite || ''} ${resident.prenom || ''} ${resident.nom || ''}`.trim();
+        const contact = nomResident(resident);
         if (contact) lignesClient.push({ t: 'À l’attention de ' + contact });
       } else {
-        lignesClient.push({ t: `${resident.civilite || ''} ${resident.prenom || ''} ${resident.nom || ''}`.trim() || '—', b: true });
+        lignesClient.push({ t: nomResident(resident) || '—', b: true });
       }
       const ville = [resident.adresse_cp, resident.adresse_ville].filter(Boolean).join(' ');
       if (resident.adresse) lignesClient.push({ t: resident.adresse });
@@ -770,7 +771,7 @@ function buildRelevePdf({ camping = {}, resident = {}, annee, report_a_nouveau =
       doc.on('error', reject);
 
       const nomCamping = camping.raison_sociale || camping.nom || 'Camping';
-      const nomClient = `${resident.civilite || ''} ${resident.prenom || ''} ${resident.nom || ''}`.trim();
+      const nomClient = nomResident(resident);
 
       doc.fillColor('#111').font('Helvetica-Bold').fontSize(13).text(nomCamping, 46, 46);
       doc.font('Helvetica').fontSize(8.5).fillColor('#666');
@@ -897,7 +898,7 @@ function buildRecapPdf({ camping = {}, resident = {}, document = {}, preuve = nu
       const W = 595.28 - L * 2;
       const nomCamping = camping.raison_sociale || camping.nom || 'Camping';
       const signataire = preuve?.signataire_nom
-        || `${resident.civilite || ''} ${resident.prenom || ''} ${resident.nom || ''}`.trim()
+        || nomResident(resident)
         || '—';
       // Le serveur tourne en UTC : sans fuseau explicite, les horodatages seraient
       // affichés avec 1 à 2 h de décalage selon la saison.
@@ -1037,7 +1038,7 @@ function buildAbsencePdf({ camping = {}, resident = {}, emplacement = null, abse
       doc.fillColor(GRIS).font('Helvetica').fontSize(9.5).text('Taxe de séjour', { align: 'center' });
       doc.moveDown(2);
 
-      const nom = absence.signataire || [resident.civilite, resident.prenom, resident.nom].filter(Boolean).join(' ');
+      const nom = absence.signataire || nomResident(resident);
       const empl = emplacement && emplacement.numero ? `, résidant à l’emplacement ${emplacement.numero}` : '';
       const n = Number(absence.nuits || 0);
       doc.fillColor(INK).font('Helvetica').fontSize(11.5).text(
