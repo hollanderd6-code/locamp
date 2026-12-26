@@ -172,6 +172,9 @@ struct FicheResidentView: View {
     @State private var encaisser = false
     @State private var message = false
     @State private var modifier = false
+    @State private var confirmerSuppression = false
+    @State private var refusSuppression: [String]?
+    @Environment(\.dismiss) private var fermer
 
     init(residentId: String) {
         self.residentId = residentId
@@ -339,6 +342,26 @@ struct FicheResidentView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Modifier", systemImage: "square.and.pencil") { modifier = true }
                 }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu("Plus", systemImage: "ellipsis") {
+                        if r.actif == false {
+                            Button("Réactiver", systemImage: "arrow.uturn.backward") { Task { await changerActif(r.id, actif: true) } }
+                        }
+                        Button("Supprimer", systemImage: "trash", role: .destructive) { Task { await demanderSuppression(r.id) } }
+                    }
+                }
+            }
+            .alert("Supprimer ce résident ?", isPresented: $confirmerSuppression) {
+                Button("Annuler", role: .cancel) {}
+                Button("Supprimer", role: .destructive) { Task { await supprimer(r.id) } }
+            } message: {
+                Text("La fiche, ses documents et ses messages seront effacés. Cette action est définitive.")
+            }
+            .alert("Suppression impossible", isPresented: Binding(get: { refusSuppression != nil }, set: { if !$0 { refusSuppression = nil } })) {
+                Button("Fermer", role: .cancel) {}
+                Button("Archiver") { Task { await changerActif(r.id, actif: false) } }
+            } message: {
+                Text("Ce résident a \((refusSuppression ?? []).joined(separator: ", ")) : ces pièces doivent être conservées (obligation comptable et fiscale).\n\nVous pouvez l'archiver : il passe dans « Anciens », son emplacement est libéré et son historique reste consultable.")
             }
             .sheet(isPresented: $modifier) {
                 FormulaireResident(fiche: d.fiche) { _ in Task { await source.rafraichir() } }
@@ -346,6 +369,36 @@ struct FicheResidentView: View {
         }
         .charger(source)
         .apercu(apercu)
+    }
+
+    /// Une fiche sans facture, encaissement ni contrat emis peut etre effacee ;
+    /// sinon la loi impose de garder ces pieces, et on propose d'archiver.
+    private func demanderSuppression(_ id: String) async {
+        struct Etat: Decodable { let possible: Bool; let raisons: [String] }
+        do {
+            let e = try await ClientAPI.partage.requete("/api/residents/\(id)/suppression", as: Etat.self)
+            if e.possible { confirmerSuppression = true } else { refusSuppression = e.raisons }
+        } catch { Pont.partage.afficherToast(error.localizedDescription, erreur: true) }
+    }
+
+    private func supprimer(_ id: String) async {
+        struct Ok: Decodable { let ok: Bool? }
+        do {
+            _ = try await ClientAPI.partage.requete("/api/residents/\(id)", methode: "DELETE", as: Ok.self)
+            Pont.partage.afficherToast("Résident supprimé")
+            fermer()
+        } catch { Pont.partage.afficherToast(error.localizedDescription, erreur: true) }
+    }
+
+    private func changerActif(_ id: String, actif: Bool) async {
+        struct R: Decodable {}
+        var corps: [String: Any] = ["actif": actif]
+        if !actif { corps["emplacement_id"] = NSNull() }
+        do {
+            _ = try await ClientAPI.partage.requete("/api/residents/\(id)", methode: "PUT", corps: corps, as: R.self)
+            Pont.partage.afficherToast(actif ? "Résident réactivé" : "Résident archivé")
+            await source.rafraichir()
+        } catch { Pont.partage.afficherToast(error.localizedDescription, erreur: true) }
     }
 }
 

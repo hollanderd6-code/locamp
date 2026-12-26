@@ -86,12 +86,28 @@ struct ReponsePrestations: Decodable { let prestations: [Prestation] }
 
 // MARK: - Residents
 
+/// Nom affiche d'un couple, comme sur le site (lib/nom-resident.js) :
+/// « Jean et Marie Dupont », ou « Jean Dupont et Marie Martin » si les noms different.
+func nomAvecCoTitulaire(prenom: String?, nom: String?, coPrenom: String?, coNom: String?) -> String {
+    func t(_ s: String?) -> String { (s ?? "").trimmingCharacters(in: .whitespaces) }
+    let p1 = t(prenom), n1 = t(nom), p2 = t(coPrenom)
+    let un = [p1, n1].filter { !$0.isEmpty }.joined(separator: " ")
+    guard !t(coNom).isEmpty || !p2.isEmpty else { return un }
+    let n2 = t(coNom).isEmpty ? n1 : t(coNom)
+    if n2.lowercased() == n1.lowercased() {
+        return [[p1, p2].filter { !$0.isEmpty }.joined(separator: " et "), n1].filter { !$0.isEmpty }.joined(separator: " ")
+    }
+    return "\(un) et \([p2, n2].filter { !$0.isEmpty }.joined(separator: " "))"
+}
+
 struct Resident: Decodable, Identifiable, Hashable {
     struct Contrat: Decodable, Hashable { let date_fin: String?; let signe: Bool? }
     let id: String
     let civilite: String?
     let nom: String?
     let prenom: String?
+    let co_nom: String?
+    let co_prenom: String?
     let email: String?
     let telephone: String?
     let emplacement_id: String?
@@ -100,7 +116,7 @@ struct Resident: Decodable, Identifiable, Hashable {
     let solde: Montant?
     let contrat: Contrat?
 
-    var nomComplet: String { [prenom, nom].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ") }
+    var nomComplet: String { nomAvecCoTitulaire(prenom: prenom, nom: nom, coPrenom: co_prenom, coNom: co_nom) }
     var estActif: Bool { actif != false }
     var soldeDu: Bool { (solde?.valeur ?? 0) > 0.004 }
     var aCompleter: Bool { contrat?.signe != true || assurance_expire_le == nil }
@@ -123,7 +139,11 @@ struct FicheResident: Decodable {
         let assurance_expire_le: String?
         let assurance_ref: String?
         let raison_sociale: String?
-        var nomComplet: String { [prenom, nom].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ") }
+        let co_civilite: String?
+        let co_nom: String?
+        let co_prenom: String?
+        var nomComplet: String { nomAvecCoTitulaire(prenom: prenom, nom: nom, coPrenom: co_prenom, coNom: co_nom) }
+        var aUnCoTitulaire: Bool { !(co_nom ?? "").isEmpty || !(co_prenom ?? "").isEmpty }
     }
     struct Emplacement: Decodable { let id: String; let numero: TexteSouple?; let secteur: String?; let type: String?; let loyer_base: Montant? }
     struct Doc: Decodable, Identifiable { let id: String; let type: String?; let nom_fichier: String?; let date_expiration: String?; let created_at: String? }

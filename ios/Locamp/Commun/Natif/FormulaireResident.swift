@@ -10,6 +10,10 @@ struct FormulaireResident: View {
     @State private var civilite = ""
     @State private var prenom = ""
     @State private var nom = ""
+    @State private var avecCo = false
+    @State private var coCivilite = ""
+    @State private var coPrenom = ""
+    @State private var coNom = ""
     @State private var email = ""
     @State private var telephone = ""
     @State private var adresse = ""
@@ -38,6 +42,20 @@ struct FormulaireResident: View {
                     }
                     TextField("Prénom", text: $prenom).textContentType(.givenName)
                     TextField("Nom", text: $nom).textContentType(.familyName)
+                }
+                Section {
+                    Toggle("Co-titulaire (couple)", isOn: $avecCo.animation())
+                    if avecCo {
+                        Picker("Civilité", selection: $coCivilite) {
+                            Text("—").tag(""); Text("M.").tag("M."); Text("Mme").tag("Mme")
+                        }
+                        TextField("Prénom", text: $coPrenom)
+                        TextField("Nom (vide = même nom)", text: $coNom)
+                    }
+                } footer: {
+                    if avecCo {
+                        Text("Figure sur le contrat, les factures et les e-mails : « M. et Mme Jean et Marie Dupont ».")
+                    }
                 }
                 Section {
                     TextField("E-mail", text: $email)
@@ -106,6 +124,8 @@ struct FormulaireResident: View {
     private func preparer() async {
         if let r = fiche?.resident {
             civilite = r.civilite ?? ""; prenom = r.prenom ?? ""; nom = r.nom ?? ""
+            avecCo = r.aUnCoTitulaire
+            coCivilite = r.co_civilite ?? ""; coPrenom = r.co_prenom ?? ""; coNom = r.co_nom ?? ""
             email = r.email ?? ""; telephone = r.telephone ?? ""; adresse = r.adresse ?? ""
             emplacementId = fiche?.emplacement?.id ?? ""
             if let d = Fmt.date(r.assurance_expire_le) { avecAssurance = true; assuranceFin = d }
@@ -127,6 +147,10 @@ struct FormulaireResident: View {
             "assurance_expire_le": avecAssurance ? assuranceFin.formatted(.iso8601.year().month().day()) : NSNull(),
             "assurance_ref": avecAssurance ? texte(assuranceRef) : NSNull(),
             "notes_internes": texte(notes),
+            // Co-titulaire retire : les trois champs a vide (le serveur les efface).
+            "co_civilite": avecCo ? texte(coCivilite) : NSNull(),
+            "co_prenom": avecCo ? texte(coPrenom) : NSNull(),
+            "co_nom": avecCo ? texte(coNom) : NSNull(),
         ]
         struct R: Decodable { struct Res: Decodable { let id: String }; let resident: Res }
         do {
