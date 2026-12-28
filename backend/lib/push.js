@@ -78,6 +78,20 @@ async function envoyer(canal, tokens, { titre, corps, donnees = {}, badge = 1 })
     });
     if (morts.length) await purgerTokens(morts);
 
+    // Motif des refus dans les journaux (jamais le jeton) : sans cela, une cle
+    // Apple absente ou revoquee dans Firebase passait inapercue.
+    const refus = {};
+    res.responses.forEach((r, i) => {
+      if (!r.error) return;
+      const detail = String(r.error.message || '').split(tokens[i]).join('[jeton]').slice(0, 160);
+      const cle = `${r.error.code || 'inconnu'} (${detail})`;
+      refus[cle] = (refus[cle] || 0) + 1;
+    });
+    for (const [motif, nb] of Object.entries(refus)) {
+      console.error(`[push] ${canal} : ${nb} refus sur ${tokens.length} — ${motif}`);
+    }
+    if (res.successCount) console.log(`[push] ${canal} : ${res.successCount} envoi(s) accepte(s) sur ${tokens.length}`);
+
     return { envoyes: res.successCount, echecs: res.failureCount };
   } catch (e) {
     console.error(`[push] envoi ${canal} :`, e.message);
