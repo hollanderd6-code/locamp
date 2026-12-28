@@ -9348,7 +9348,7 @@ function eqMigrationAbsente(e) {
 }
 
 /* ---------- Salarié : enregistrer une vente ---------- */
-let CAISSE = { produits: [], clients: [], sel: null, qte: 1, mode: 'especes', client: null };
+let CAISSE = { produits: [], clients: [], sel: null, qte: 1, mode: 'especes', client: null, series: [], photo: null };
 
 async function vueCaisse() {
   let produits, clients, ventes, totaux, aEncaisser;
@@ -9393,7 +9393,7 @@ async function vueCaisse() {
 }
 
 window.caisseChoisir = (id) => {
-  CAISSE.sel = CAISSE.sel === id ? null : id; CAISSE.qte = 1;
+  CAISSE.sel = CAISSE.sel === id ? null : id; CAISSE.qte = 1; CAISSE.series = []; CAISSE.photo = null;
   document.querySelectorAll('.eq-produit').forEach((b) => b.classList.toggle('on', b.dataset.a1 === CAISSE.sel));
   caisseForm();
 };
@@ -9420,11 +9420,60 @@ function caisseForm() {
         <div class="eq-modes">${Object.entries(EQ_MODES).filter(([k]) => k !== 'plus_tard' || CAISSE.plusTard).map(([k, l]) => `
           <label class="eq-mode"><input type="radio" name="mode" value="${k}" ${CAISSE.mode === k ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div>
       </div>
+      ${p.numero_serie_requis ? '<div class="eq-ligne eq-serie-ligne"><span class="eq-lib">N° de série *</span><div class="eq-series" id="caisse-series"></div></div>' : ''}
       <div class="eq-ligne"><span class="eq-lib">Acheteur *</span><div class="eq-acheteur" id="caisse-acheteur"></div></div>
       <div class="eq-ligne"><span class="eq-lib">Note</span><input name="note" placeholder="Facultatif" style="flex:1;min-width:0"></div>
       <button class="btn btn-primary btn-block" id="caisse-ok">Enregistrer la vente · <span id="caisse-total">${eur(p.prix_ttc * CAISSE.qte)}</span></button>
     </form>`;
   caisseAcheteur();
+  caisseSeries();
+}
+
+/* Numéro de série obligatoire (bouteilles de gaz) : un champ par article,
+   ou une photo de l'étiquette qui les remplace. Les saisies survivent à un
+   changement de quantité. */
+function caisseSeries() {
+  const box = $('#caisse-series');
+  if (!box) return;
+  box.querySelectorAll('[data-serie]').forEach((el) => { CAISSE.series[Number(el.dataset.serie)] = el.value; });
+  const ph = CAISSE.photo;
+  box.innerHTML = `
+    ${Array.from({ length: CAISSE.qte }, (_, i) => `<input data-serie="${i}" value="${esc(CAISSE.series[i] || '')}"
+      placeholder="${CAISSE.qte > 1 ? `Bouteille ${i + 1}` : 'Numéro gravé sur la bouteille'}" autocomplete="off" autocapitalize="characters"
+      aria-label="Numéro de série${CAISSE.qte > 1 ? ' de la bouteille ' + (i + 1) : ''}" ${ph ? 'disabled hidden' : ''}>`).join('')}
+    <div class="eq-photo">
+      ${ph ? `<img src="${ph.apercu}" alt="Photo de l\u2019étiquette"><span>Photo prise : les numéros ne sont plus nécessaires.</span>
+        <button type="button" class="btn btn-ghost btn-sm" id="caisse-photo-retirer">Retirer</button>`
+      : `<label class="btn btn-ghost btn-sm"><input type="file" accept="image/*" capture="environment" id="caisse-photo" hidden>
+        <svg class="nav-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>
+        Ou prendre l\u2019étiquette en photo</label>`}
+    </div>`;
+  $('#caisse-photo')?.addEventListener('change', async (e) => {
+    const f = e.target.files && e.target.files[0];
+    if (!f) return;
+    try { CAISSE.photo = await reduirePhoto(f); caisseSeries(); }
+    catch { toast('Photo illisible, réessayez.', true); }
+  });
+  $('#caisse-photo-retirer')?.addEventListener('click', () => { CAISSE.photo = null; caisseSeries(); });
+}
+
+/* Une photo de téléphone pèse 3 à 6 Mo : on l'envoie réduite (1600 px, JPEG),
+   bien assez pour lire un numéro, et rapide sur le wifi du camping. */
+function reduirePhoto(fichier, cote = 1600) {
+  return new Promise((ok, ko) => {
+    const url = URL.createObjectURL(fichier);
+    const img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, cote / Math.max(img.width, img.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      c.toBlob((b) => (b ? ok({ blob: b, apercu: c.toDataURL('image/jpeg', 0.5) }) : ko(new Error('photo'))), 'image/jpeg', 0.82);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); ko(new Error('photo')); };
+    img.src = url;
+  });
 }
 
 /* Acheteur obligatoire : un locataire trouvé par son nom ou sa parcelle, ou,
@@ -9471,6 +9520,7 @@ window.caisseQte = (d) => {
   CAISSE.qte = Math.min(Math.max(1, CAISSE.qte + Number(d)), max);
   $('#caisse-qte').textContent = CAISSE.qte;
   $('#caisse-total').textContent = eur(p.prix_ttc * CAISSE.qte);
+  caisseSeries();
 };
 
 window.caisseValider = async function () {
@@ -9481,17 +9531,40 @@ window.caisseValider = async function () {
   CAISSE.mode = f.get('mode') || 'especes';
   const c = CAISSE.client;
   if (!c) { toast('Choisissez l’acheteur : tapez son nom ou sa parcelle, puis touchez-le dans la liste.', true); $('#caisse-cherche')?.focus(); return; }
+  const series = [...form.querySelectorAll('[data-serie]')].map((el) => el.value.trim()).filter(Boolean);
+  if (p.numero_serie_requis && !CAISSE.photo && series.length < CAISSE.qte) {
+    toast(CAISSE.qte > 1 ? `Saisissez les ${CAISSE.qte} numéros de série, ou prenez l\u2019étiquette en photo.`
+      : 'Saisissez le numéro de série, ou prenez l\u2019étiquette en photo.', true);
+    form.querySelector('[data-serie]:not([disabled])')?.focus();
+    return;
+  }
   const btn = $('#caisse-ok'); if (btn) btn.disabled = true;
   try {
-    const { sur_facture: surFacture } = await api('/api/equipe/ventes', { method: 'POST', body: {
+    const champs = {
       produit_id: p.id, quantite: CAISSE.qte, mode_paiement: CAISSE.mode,
       resident_id: c.id, client: c.id ? null : c.nom, note: f.get('note') || null,
-    } });
+      numeros_serie: CAISSE.photo ? [] : series,
+    };
+    // Avec une photo, la vente part en formulaire (fichier joint).
+    let body = champs;
+    if (CAISSE.photo) {
+      body = new FormData();
+      Object.entries(champs).forEach(([k, v]) => { if (v !== null && v !== undefined) body.append(k, Array.isArray(v) ? JSON.stringify(v) : String(v)); });
+      body.append('photo', CAISSE.photo.blob, 'serie.jpg');
+    }
+    const { sur_facture: surFacture } = await api('/api/equipe/ventes', { method: 'POST', body });
     toast(`Vente enregistrée : ${CAISSE.qte} × ${p.nom}${CAISSE.mode === 'plus_tard' ? (surFacture ? ' — ajoutée à la facture du résident' : ' — à encaisser plus tard') : ''}`);
     if (CAISSE.mode === 'plus_tard') CAISSE.mode = 'especes';   // jamais repris par erreur à la vente suivante
-    CAISSE.sel = null; CAISSE.qte = 1;
+    CAISSE.sel = null; CAISSE.qte = 1; CAISSE.series = []; CAISSE.photo = null;
     route();
   } catch (e) { toast(e.message, true); if (btn) btn.disabled = false; }
+};
+
+window.photoSerieVente = async (id) => {
+  // Fenêtre ouverte tout de suite : Safari bloque celle ouverte après un await.
+  const w = window.open('', '_blank');
+  try { const { url } = await api(`/api/equipe/ventes/${id}/photo`); if (w) w.location = url; else location.href = url; }
+  catch (e) { if (w) w.close(); toast(e.message, true); }
 };
 
 window.annulerVenteEquipe = async (id, libelle) => {
@@ -9539,7 +9612,7 @@ function eqTableVentes(ventes, { vendeur = true, acheteur = true, encaisser = fa
     <th>Produit</th><th class="right">Qté</th><th class="right">Montant</th><th>Paiement</th>${acheteur ? '<th>Acheteur</th>' : ''}<th></th></tr></thead><tbody>
     ${ventes.map((v) => `<tr class="${v.annulee_at ? 'eq-annulee' : ''}">
       <td>${eqHeure(v.created_at)}</td>${vendeur ? `<td>${esc(v.vendeur_nom)}</td>` : ''}
-      <td>${esc(v.produit_nom)}${v.note ? `<div class="muted" style="font-size:12px">${esc(v.note)}</div>` : ''}</td>
+      <td>${esc(v.produit_nom)}${v.note ? `<div class="muted" style="font-size:12px">${esc(v.note)}</div>` : ''}${(v.numeros_serie || []).length ? `<div class="muted" style="font-size:12px">N° ${v.numeros_serie.map(esc).join(', ')}</div>` : ''}${v.a_photo_serie ? `<div><a href="#" style="font-size:12px" data-act="photoSerieVente" data-a1="${v.id}">Photo du n° de série</a></div>` : ''}</td>
       <td class="right">${v.quantite}</td><td class="right">${eur(v.montant)}</td>
       <td>${v.facturation === 'facturee' ? `Sur facture${v.facture_numero ? ` ${esc(v.facture_numero)}` : ''}` : v.mode_paiement === 'plus_tard' ? `<span class="eq-stock-bas">À payer</span>${EQ_FACTURATION[v.facturation] ? `<div class="muted" style="font-size:12px">${EQ_FACTURATION[v.facturation]}</div>` : ''}` : EQ_MODES[v.mode_paiement] || esc(v.mode_paiement)}${v.payee_at ? `<div class="muted" style="font-size:12px">payé le ${eqHeure(v.payee_at)}</div>` : ''}</td>
       ${acheteur ? `<td>${esc(v.resident_nom || v.client || '—')}</td>` : ''}
@@ -9683,6 +9756,7 @@ window.formProduitEquipe = async (id = null) => {
       <label class="full" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" name="stock_suivi" ${p?.stock_suivi ? 'checked' : ''} style="width:auto"> Suivre le stock de ce produit</label>
       ${p ? '' : '<label>Stock de départ<input name="stock" type="number" min="0" value="0"></label>'}
       <label>Alerte quand le stock descend à<input name="seuil_alerte" type="number" min="0" value="${p?.seuil_alerte ?? 2}"></label>
+      <label class="full" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" name="numero_serie_requis" ${p?.numero_serie_requis ? 'checked' : ''} style="width:auto"> Numéro de série obligatoire à la vente (bouteilles de gaz) : saisi ou pris en photo</label>
       ${p ? `<label class="full" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" name="actif" ${p.actif ? 'checked' : ''} style="width:auto"> Proposé à la vente</label>` : ''}
       <div class="full"><button class="btn btn-primary btn-block">${p ? 'Enregistrer' : 'Créer le produit'}</button></div>
     </form>`);
@@ -9693,6 +9767,9 @@ window.formProduitEquipe = async (id = null) => {
       seuil_alerte: f.get('seuil_alerte') };
     if (!p) body.stock = f.get('stock');
     else body.actif = f.get('actif') === 'on';
+    // Envoyé seulement s'il sert : une base sans db/33 refuserait la colonne.
+    const serie = f.get('numero_serie_requis') === 'on';
+    if (serie || (p && p.numero_serie_requis !== undefined)) body.numero_serie_requis = serie;
     try {
       if (p) await api('/api/equipe/produits/' + p.id, { method: 'PUT', body });
       else await api('/api/equipe/produits', { method: 'POST', body });

@@ -31,6 +31,7 @@ Exécuter dans l'ordre numérique, dans Supabase → SQL Editor.
 | `30_emails_campings` | boîte e-mail (OVH) de chaque camping : adresse, mot de passe chiffré, repère du dernier e-mail signalé |
 | `31_registres` | registres obligatoires : laverie, sécurité (documents, signatures), DUER et ses versions |
 | `32_co_titulaire` | co-titulaire d’un résident (couple : deux noms, deux prénoms) |
+| `33_numero_serie` | numéro de série obligatoire à la vente (bouteilles de gaz) : saisi ou pris en photo |
 
 En gras : reconstitués le 23 août 2026 depuis le schéma réel de la base.
 

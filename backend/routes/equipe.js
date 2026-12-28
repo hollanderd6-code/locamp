@@ -14,11 +14,20 @@
 //  (lib/ventes-facture.js).
 // ============================================================
 const express = require('express');
+const multer = require('multer');
 const { supabase } = require('../lib/supabase');
 const { writeAudit } = require('../lib/audit');
 const { creerNotifsStaff } = require('../lib/notifications');
 const { porterSurFacture, retirerDeLaFacture, remettreSurFacture, etatsFacturation } = require('../lib/ventes-facture');
 const { auth, campingScope, droitsEffectifs } = require('../middleware/auth');
+const { uploadDocument, signedUrl } = require('../lib/storage');
+
+// Photo de l'étiquette d'une bouteille (numéro de série) : une image, 8 Mo au plus.
+const photoSerie = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 8 * 1024 * 1024, files: 1 },
+  fileFilter: (req, f, cb) => cb(null, /^image\//.test(f.mimetype || '')),
+}).single('photo');
 
 const router = express.Router();
 router.use(auth, campingScope);
@@ -98,6 +107,7 @@ function lireProduit(b, creation) {
   if (b.stock_suivi !== undefined) out.stock_suivi = !!b.stock_suivi;
   if (b.seuil_alerte !== undefined) out.seuil_alerte = Math.max(0, parseInt(b.seuil_alerte, 10) || 0);
   if (b.actif !== undefined) out.actif = !!b.actif;
+  if (b.numero_serie_requis !== undefined) out.numero_serie_requis = !!b.numero_serie_requis;
   if (creation && b.stock !== undefined) out.stock = Math.max(0, parseInt(b.stock, 10) || 0);
   if ('nom' in out && !out.nom) return { error: 'Nom du produit requis.' };
   if ('prix_ttc' in out && (!Number.isFinite(out.prix_ttc) || out.prix_ttc < 0)) return { error: 'Prix invalide.' };
@@ -197,6 +207,8 @@ router.get('/ventes', gestionOuSalarie, async (req, res) => {
       if (personne) q = q.eq(colonnePersonne, personne);
       if (req.query.produit_id) q = q.eq('produit_id', req.query.produit_id);
       if (req.query.resident_id) q = q.eq('resident_id', req.query.resident_id);
+      // Retrouver la vente d'une bouteille par son numéro de série.
+      if (req.query.serie) q = q.contains('numeros_serie', [String(req.query.serie).trim().toUpperCase()]);
       return q;
     };
     const jour = /^\d{4}-\d{2}-\d{2}$/;
@@ -242,8 +254,9 @@ router.get('/ventes', gestionOuSalarie, async (req, res) => {
       totaux.par_mode[v.mode_paiement] = r2((totaux.par_mode[v.mode_paiement] || 0) + Number(v.montant));
       if (v.mode_paiement === 'especes') { const vd = vendeur(qui); vd.especes = r2(vd.especes + Number(v.montant)); }
     };
-    const presenter = (v) => ({
+    const presenter = ({ photo_serie: photoSerie, ...v }) => ({
       ...v,
+      a_photo_serie: !!photoSerie,
       vendeur_nom: noms[v.vendeur_id] || '—',
       annulee_par_nom: v.annulee_par ? (noms[v.annulee_par] || '—') : null,
       payee_par_nom: v.payee_par ? (noms[v.payee_par] || '—') : null,
@@ -293,7 +306,22 @@ router.get('/clients', gestionOuSalarie, async (req, res) => {
 // POST /api/equipe/ventes { produit_id, quantite, mode_paiement, resident_id | client, note? }
 // L'acheteur est obligatoire : un locataire (resident_id) ou un nom (client).
 // Le prix vient du produit : ni le salarié ni l'écran ne le fixent.
-router.post('/ventes', gestionOuSalarie, async (req, res) => {
+function lirePhotoSerie(req, res, next) {
+  photoSerie(req, res, (err) => {
+    if (err) return res.status(400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? 'Photo trop lourde (8 Mo au plus).' : 'Photo illisible.' });
+    next();
+  });
+}
+
+// Numéros saisis : tableau, ou texte JSON (envoi avec photo), ou texte séparé par virgules.
+function lireNumerosSerie(brut) {
+  let l = brut;
+  if (typeof l === 'string') { try { l = JSON.parse(l); } catch { l = l.split(/[,;\n]/); } }
+  if (!Array.isArray(l)) return [];
+  return [...new Set(l.map((x) => String(x == null ? '' : x).trim().toUpperCase().slice(0, 60)).filter(Boolean))];
+}
+
+router.post('/ventes', gestionOuSalarie, lirePhotoSerie, async (req, res) => {
   const b = req.body || {};
   const quantite = parseInt(b.quantite, 10);
   if (!b.produit_id) return res.status(400).json({ error: 'Choisissez un produit.' });
@@ -308,6 +336,17 @@ router.post('/ventes', gestionOuSalarie, async (req, res) => {
       .eq('camping_id', req.activeCampingId).eq('id', residentId).maybeSingle();
     if (!r) return res.status(400).json({ error: 'Locataire introuvable.' });
   }
+  // Numéro de série obligatoire (bouteilles de gaz…) : un par article, ou une photo.
+  const { data: prod } = await supabase.from('equipe_produits').select('*')
+    .eq('camping_id', req.activeCampingId).eq('id', b.produit_id).maybeSingle();
+  const numeros = lireNumerosSerie(b.numeros_serie);
+  const photo = req.file || null;
+  if (prod?.numero_serie_requis && !photo && numeros.length < quantite) {
+    return res.status(400).json({ error: quantite > 1
+      ? `Numéro de série obligatoire : saisissez les ${quantite} numéros, ou prenez l\u2019étiquette en photo.`
+      : 'Numéro de série obligatoire : saisissez-le, ou prenez l\u2019étiquette en photo.' });
+  }
+  if (numeros.length > quantite) return res.status(400).json({ error: `${numeros.length} numéros de série pour ${quantite} article${quantite > 1 ? 's' : ''}.` });
   const { data, error } = await supabase.rpc('equipe_vendre', {
     p_camping: req.activeCampingId, p_produit: b.produit_id, p_quantite: quantite, p_mode: b.mode_paiement,
     p_vendeur: req.user.uid, p_resident: residentId,
@@ -317,7 +356,31 @@ router.post('/ventes', gestionOuSalarie, async (req, res) => {
     return res.status(409).json({ error: 'Le paiement plus tard n\u2019est pas encore activé (db/28 à exécuter).' });
   }
   if (error) return erreurSql(res, error, 'vente');
-  const vente = Array.isArray(data) ? data[0] : data;
+  let vente = Array.isArray(data) ? data[0] : data;
+
+  // Numéros et photo sont joints à la vente. S'ils ne peuvent pas l'être alors
+  // qu'ils sont obligatoires, la vente est annulée (stock remis) : jamais une
+  // bouteille vendue sans sa trace.
+  if (vente && (numeros.length || photo)) {
+    try {
+      const maj = {};
+      if (numeros.length) maj.numeros_serie = numeros;
+      if (photo) {
+        const ext = (photo.mimetype.split('/')[1] || 'jpg').replace('jpeg', 'jpg').replace(/[^a-z0-9]/g, '');
+        maj.photo_serie = await uploadDocument(`equipe/${req.activeCampingId}/series/${vente.id}.${ext}`, photo.buffer, photo.mimetype);
+      }
+      const { data: v2, error: e2 } = await supabase.from('equipe_ventes').update(maj)
+        .eq('camping_id', req.activeCampingId).eq('id', vente.id).select().single();
+      if (e2) throw e2;
+      vente = v2 || vente;
+    } catch (e) {
+      console.error('[equipe:vente-serie]', e.message);
+      if (prod?.numero_serie_requis) {
+        await supabase.rpc('equipe_annuler_vente', { p_camping: req.activeCampingId, p_vente: vente.id, p_user: req.user.uid });
+        return res.status(500).json({ error: 'Le numéro de série n\u2019a pas pu être enregistré : la vente est annulée, réessayez.' });
+      }
+    }
+  }
   await writeAudit(req, { action: 'create', entite: 'equipe_ventes', entite_id: vente?.id, apres: vente });
 
   // À payer plus tard par un résident : portée sur sa prochaine facture.
@@ -350,6 +413,18 @@ router.post('/ventes', gestionOuSalarie, async (req, res) => {
     }
   } catch { /* notification facultative */ }
   res.status(201).json({ vente, sur_facture: !!surFacture });
+});
+
+// GET /api/equipe/ventes/:id/photo -> lien temporaire vers la photo du numéro de série.
+// Le salarié : ses propres ventes. La gestion : toutes.
+router.get('/ventes/:id/photo', gestionOuSalarie, async (req, res) => {
+  try {
+    const { data: v } = await supabase.from('equipe_ventes').select('*')
+      .eq('camping_id', req.activeCampingId).eq('id', req.params.id).maybeSingle();
+    if (!v || !v.photo_serie) return res.status(404).json({ error: 'Pas de photo pour cette vente.' });
+    if (!estGestion(req) && v.vendeur_id !== req.user.uid) return res.status(403).json({ error: 'Accès refusé' });
+    res.json({ url: await signedUrl(v.photo_serie, 300) });
+  } catch (e) { console.error('[equipe:photo]', e.message); res.status(500).json({ error: 'Erreur serveur' }); }
 });
 
 // POST /api/equipe/ventes/:id/annuler

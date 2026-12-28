@@ -1751,6 +1751,13 @@ body.mode-salarie #exercice-switch{display:none !important}
 .eq-vente-tete{display:flex;justify-content:space-between;align-items:baseline;gap:12px;font-size:16px}
 .eq-ligne{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .eq-lib{width:90px;flex:none;font-size:13px;color:var(--brume);font-weight:500}
+.eq-serie-ligne{align-items:flex-start}
+.eq-series{flex:1;min-width:0;display:flex;flex-direction:column;gap:8px}
+.eq-series input{text-transform:uppercase;letter-spacing:.04em}
+.eq-series input::placeholder{text-transform:none;letter-spacing:0}
+.eq-photo{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:13px}
+.eq-photo label.btn{display:inline-flex;align-items:center;gap:6px;cursor:pointer}
+.eq-photo img{width:64px;height:64px;object-fit:cover;border-radius:8px;border:1px solid var(--hairline)}
 .eq-qte{display:flex;align-items:center;gap:8px}
 .eq-qte output{min-width:34px;text-align:center;font-size:20px;font-weight:600}
 .eq-qte .btn{min-width:44px;min-height:44px;font-size:20px;padding:0}
